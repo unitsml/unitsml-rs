@@ -12,6 +12,7 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 unitsdb-rs = { version = "=0.1.0", git = "https://github.com/unitsml/unitsdb-rs", rev = "969a131b8992930a6ff6f869291f1f0d7cb68d33" }
+unitsdb-locale = { version = "0.1.4", git = "https://github.com/unitsml/unitsdb-locale", rev = "e253f88e7f16cef677770fb2330bd58f076e73a1" }
 num-bigint = "0.4.6"
 num-rational = "0.4.2"
 num-traits = "0.2.19"

@@ -51,21 +51,25 @@ fn power_text(power: &Rational) -> String {
 /// Adapt a resolved UnitsML term to the localization model identity.
 pub fn identity(term: &UnitTerm) -> Result<Identity, MissingForm> {
     let record = unit_record(&term.unit).ok_or_else(|| {
-        MissingForm(format!("unknown UnitsML unit identifier for {:?}", term.unit))
+        MissingForm(format!(
+            "unknown UnitsML unit identifier for {:?}",
+            term.unit
+        ))
     })?;
     let unit = unitsml_identifier(record)
         .ok_or_else(|| MissingForm(format!("unit {:?} has no UnitsML identifier", term.unit)))?;
-    let prefix = match term.prefix.as_deref() {
-        None => None,
-        Some(key) => {
-            let record = prefix_record(key).ok_or_else(|| {
-                MissingForm(format!("unknown UnitsML prefix identifier for {key:?}"))
-            })?;
-            Some(unitsml_identifier(record).ok_or_else(|| {
-                MissingForm(format!("prefix {key:?} has no UnitsML identifier"))
-            })?)
-        }
-    };
+    let prefix =
+        match term.prefix.as_deref() {
+            None => None,
+            Some(key) => {
+                let record = prefix_record(key).ok_or_else(|| {
+                    MissingForm(format!("unknown UnitsML prefix identifier for {key:?}"))
+                })?;
+                Some(unitsml_identifier(record).ok_or_else(|| {
+                    MissingForm(format!("prefix {key:?} has no UnitsML identifier"))
+                })?)
+            }
+        };
     Ok(Identity {
         unit,
         prefix,

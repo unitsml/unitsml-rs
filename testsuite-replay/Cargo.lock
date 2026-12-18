@@ -429,6 +429,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "unitsdb-locale"
+version = "0.1.4"
+source = "git+https://github.com/unitsml/unitsdb-locale?rev=e253f88e7f16cef677770fb2330bd58f076e73a1#e253f88e7f16cef677770fb2330bd58f076e73a1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "unitsdb-rs"
 version = "0.1.0"
 source = "git+https://github.com/unitsml/unitsdb-rs?rev=969a131b8992930a6ff6f869291f1f0d7cb68d33#969a131b8992930a6ff6f869291f1f0d7cb68d33"
@@ -444,6 +452,7 @@ dependencies = [
  "num-rational",
  "num-traits",
  "serde_json",
+ "unitsdb-locale",
  "unitsdb-rs",
 ]
 

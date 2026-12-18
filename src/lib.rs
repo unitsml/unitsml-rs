@@ -1,8 +1,8 @@
 //! Exact quantity operations over structural unit operands and the UnitsDB register.
 mod asciiunits;
-pub mod localization;
 mod ffi;
 mod kind;
+pub mod localization;
 mod register;
 mod wire;
 

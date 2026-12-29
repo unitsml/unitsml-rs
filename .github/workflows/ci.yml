@@ -66,14 +66,14 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: unitsml/unitsml-testsuite
-          ref: 087e4ee60eb402d6436ae919f50a187faec2abb7
+          ref: c96844ca5c48db911bd7a956fd06ac36d1e55864
           path: unitsml-testsuite
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --component rustfmt
       - name: Check formatting
         run: cargo +stable fmt --manifest-path testsuite-replay/Cargo.toml --all -- --check
-      - name: Replay F40 and conversion corpora
+      - name: Replay F40, conversion and UCUM corpora
         env:
           UNITSML_TESTSUITE_DIR: ${{ github.workspace }}/unitsml-testsuite
         run: cargo +stable test --locked --manifest-path testsuite-replay/Cargo.toml

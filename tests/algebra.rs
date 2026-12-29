@@ -96,14 +96,14 @@ fn exact_powers_and_refusals() {
         Err(Error::UnknownUnit(_))
     ));
     assert!(matches!(
-        db.resolve(&[UnitTerm::new("dB")]),
+        db.resolve(&[UnitTerm::new("bit")]),
         Err(Error::UnsupportedScale(_))
     ));
     assert_eq!(n("-1.23e-2"), n("-123/10000"));
     assert!(rational("1/0").is_err());
     assert_eq!(
-        db.resolve(&[UnitTerm::new("C")]),
-        Err(Error::InconsistentDimensions("NISTu15".into()))
+        db.resolve(&[UnitTerm::new("rad")]),
+        Err(Error::InconsistentDimensions("NISTu9".into()))
     );
 }
 
@@ -169,22 +169,22 @@ fn structural_json_contract() {
 fn registered_identity_precedes_conversion() {
     use unitsml_rs::IdentifiedQuantity;
     let db = Register::default();
-    let term = UnitTerm::new("deg");
+    let term = UnitTerm::new("oct");
     let identity = db.identify(std::slice::from_ref(&term)).unwrap();
-    assert_eq!(identity.terms()[0].unit, "NISTu149");
+    assert_eq!(identity.terms()[0].unit, "NISTu383");
     let nominal = IdentifiedQuantity::new(n("3/2"), identity);
     assert_eq!(nominal.magnitude(), &n("3/2"));
     assert_eq!(
         nominal.with_conversions(&db),
-        Err(Error::MissingConversion("NISTu149".into()))
+        Err(Error::MissingConversion("NISTu383".into()))
     );
     let mut supplied = Register::default();
     supplied
         .insert(
-            "deg",
+            "oct",
             Registration {
-                dimensions: [("PlaneAngle".to_owned(), n("1"))].into(),
-                factor: n("1/360"),
+                dimensions: Default::default(),
+                factor: n("1/2"),
                 offset: n("0"),
             },
         )
@@ -194,7 +194,7 @@ fn registered_identity_precedes_conversion() {
             .with_conversions(&supplied)
             .unwrap()
             .canonical_magnitude(),
-        n("1/240")
+        n("3/4")
     );
     let nominal = unitsml_rs::evaluate_json(
         br#"{"op":"identify","left":{"value":"3/2","terms":[{"unit":"deg"}]}}"#,

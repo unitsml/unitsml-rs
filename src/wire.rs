@@ -1,7 +1,7 @@
 use crate::IdentifiedQuantity;
 use crate::{
-    rational, terms_from_asciiunits, Error, Quantity, Rational, Register, Registration, Scale,
-    Unit, UnitTerm,
+    from_ucum, rational, terms_from_asciiunits, to_ucum, to_ucum_model, Error, Quantity, Rational,
+    Register, Registration, Scale, Unit, UnitTerm,
 };
 use serde_json::{json, Map, Value};
 use std::cmp::Ordering;
@@ -126,7 +126,15 @@ pub fn decode_register(entries: Option<&Value>) -> Result<Register, WireError> {
 fn evaluate(request: &Value) -> Result<Value, WireError> {
     fields(
         request,
-        &["op", "left", "right", "scalar", "register"],
+        &[
+            "op",
+            "left",
+            "right",
+            "scalar",
+            "register",
+            "equivalence",
+            "code",
+        ],
         "request fields",
     )?;
     let op = text(&request["op"], "op")?;
@@ -140,12 +148,28 @@ fn evaluate(request: &Value) -> Result<Value, WireError> {
             "terms": terms_json(quantity.unit().terms()),
         }));
     }
+    if op == "to_ucum" {
+        return Ok(json!(to_ucum_operand(&request["left"])?));
+    }
+    if op == "from_ucum" {
+        let code = text(&request["code"], "code")?;
+        let terms = db.identify(&from_ucum(code)?)?;
+        return Ok(json!({"terms": terms_json(terms.terms())}));
+    }
     let left = quantity(&db, &request["left"])?;
     let right = || quantity(&db, &request["right"]);
     let scalar = || number(&request["scalar"], "scalar");
     let output = match op {
         "resolve" => left,
-        "convert" => left.convert(&unit(&db, &request["right"])?)?,
+        "convert" => {
+            let target = unit(&db, &request["right"])?;
+            match request.get("equivalence") {
+                Some(equivalence) => {
+                    left.convert_with_equivalence(&target, text(equivalence, "equivalence")?)?
+                }
+                None => left.convert(&target)?,
+            }
+        }
         "add" => left.add(&right()?)?,
         "subtract" => left.subtract(&right()?)?,
         "multiply" => left.multiply(&right()?)?,
@@ -197,6 +221,21 @@ fn quantity(db: &Register, value: &Value) -> Result<Quantity, WireError> {
     } else {
         Quantity::new(magnitude, unit)
     })
+}
+
+/// `to_ucum` takes an operand with `model` or `terms`; the value is ignored.
+fn to_ucum_operand(value: &Value) -> Result<String, WireError> {
+    fields(
+        value,
+        &["value", "terms", "model", "difference"],
+        "operand fields",
+    )?;
+    match (value.get("model"), value.get("terms")) {
+        (Some(_), Some(_)) => Err(invalid("operand has both model and terms")),
+        (Some(model), None) => Ok(to_ucum_model(model)?),
+        (None, Some(_)) => Ok(to_ucum(&unit_terms(value)?)?),
+        (None, None) => Ok(to_ucum(&[])?),
+    }
 }
 
 fn terms_json(terms: &[UnitTerm]) -> Vec<Value> {
@@ -262,6 +301,12 @@ fn code(error: &Error) -> &'static str {
         Error::DimensionMismatch => "dimension_mismatch",
         Error::AffineComposition => "affine_composition",
         Error::InexactPower => "inexact_power",
+        Error::UnknownEquivalence(_) => "unknown_equivalence",
+        Error::UnclassifiableDimension { .. } => "unclassifiable_dimension",
+        Error::EquivalenceMismatch { .. } => "equivalence_mismatch",
+        Error::EquivalenceDifference(_) => "equivalence_difference",
+        Error::Conversion(_) => "conversion_error",
+        Error::Ucum(_) => "ucum_error",
         Error::InvalidNumber(_) => "invalid_number",
         Error::ResourceLimit => "resource_limit",
         Error::DivisionByZero => "division_by_zero",

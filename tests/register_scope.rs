@@ -30,15 +30,19 @@ fn mass_register(unit: &str, factor: &str) -> Register {
 
 #[test]
 fn a_directly_named_registered_unit_uses_the_registration() {
-    let register = mass_register("NISTu201", "0.45359237");
+    // A factor within the published relative tolerance differs from the
+    // UnitsDB canonical factor, so the result shows which one applied.
+    let register = mass_register("NISTu201", "0.4535923701");
     let lb = register.resolve(&[term("NISTu201")]).unwrap();
-    assert_eq!(lb.factor(), &rational("0.45359237").unwrap());
+    assert_eq!(lb.factor(), &rational("0.4535923701").unwrap());
 }
 
 #[test]
 fn a_registration_does_not_reach_units_defined_through_root_units() {
     // cwt (US) is hecto-pound in UnitsDB; registering the pound does not
-    // define the hundredweight, exactly as in unitsml-ruby.
-    let register = mass_register("NISTu201", "0.45359237");
-    assert!(register.resolve(&[term("NISTu230")]).is_err());
+    // define the hundredweight, exactly as in unitsml-ruby: the chain keeps
+    // the UnitsDB canonical factor.
+    let register = mass_register("NISTu201", "0.4535923701");
+    let cwt = register.resolve(&[term("NISTu230")]).unwrap();
+    assert_eq!(cwt.factor(), &rational("45.359237").unwrap());
 }

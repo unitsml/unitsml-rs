@@ -1,9 +1,12 @@
 //! Exact quantity operations over structural unit operands and the UnitsDB register.
 mod asciiunits;
+pub mod equivalency;
 mod ffi;
 mod kind;
 pub mod localization;
+mod logarithmic;
 mod register;
+mod ucum;
 mod wire;
 
 pub use asciiunits::terms_from_asciiunits;
@@ -11,6 +14,7 @@ pub use kind::{combine_kinds, KindError, QuantityKind};
 
 pub use num_rational::BigRational as Rational;
 pub use register::{Register, Registration};
+pub use ucum::{from_ucum, to_ucum, to_ucum_model};
 pub use wire::{decode_register, evaluate_json, WireError};
 
 use num_bigint::BigInt;
@@ -42,6 +46,25 @@ pub enum Error {
     DimensionMismatch,
     AffineComposition,
     InexactPower,
+    /// A named equivalence does not exist.
+    UnknownEquivalence(String),
+    /// An equivalence cannot classify one of the operand dimensions.
+    UnclassifiableDimension {
+        source: Option<String>,
+        target: Option<String>,
+    },
+    /// The named equivalence does not relate the two dimension classes.
+    EquivalenceMismatch {
+        equivalence: String,
+        source: String,
+        target: String,
+    },
+    /// The named equivalence applies to absolute quantities only.
+    EquivalenceDifference(String),
+    /// A conversion relation the register declares cannot be evaluated.
+    Conversion(String),
+    /// An expression cannot be written in UCUM, or a UCUM code cannot be read.
+    Ucum(String),
     InvalidNumber(String),
     ResourceLimit,
     DivisionByZero,
@@ -59,7 +82,31 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::UnknownEquivalence(name) => write!(
+                f,
+                "unknown equivalence {name:?}; known: {}",
+                equivalency::NAMES.join(", ")
+            ),
+            Self::UnclassifiableDimension { source, target } => write!(
+                f,
+                "equivalence cannot classify the dimensions {source:?} and {target:?}"
+            ),
+            Self::EquivalenceMismatch {
+                equivalence,
+                source,
+                target,
+            } => write!(
+                f,
+                "{equivalence} equivalence does not relate {source} and {target}"
+            ),
+            Self::EquivalenceDifference(equivalence) => write!(
+                f,
+                "the {equivalence} equivalence applies to absolute quantities, not differences"
+            ),
+            Self::Conversion(detail) | Self::Ucum(detail) => f.write_str(detail),
+            other => write!(f, "{other:?}"),
+        }
     }
 }
 
@@ -312,6 +359,42 @@ impl Quantity {
 
     pub fn convert(&self, unit: &Unit) -> Result<Self, Error> {
         self.check_dimensions(unit)?;
+        let source = logarithmic::level_unit(&self.unit)?;
+        let target = logarithmic::level_unit(unit)?;
+        if source.is_some() || target.is_some() {
+            return self.logarithmic_convert(unit, source.as_ref(), target.as_ref());
+        }
+        self.plain_convert(unit)
+    }
+
+    /// Convert across dimensions through a named physical equivalence. An
+    /// equivalence is ignored when the dimensions already match (a plain
+    /// conversion), and refused for a difference operand.
+    pub fn convert_with_equivalence(&self, unit: &Unit, equivalence: &str) -> Result<Self, Error> {
+        let equivalence = equivalency::resolve(equivalence)?;
+        if self.unit.dimensions == unit.dimensions {
+            return self.convert(unit);
+        }
+        if self.scale == Scale::Difference {
+            return Err(Error::EquivalenceDifference(equivalence.name().to_owned()));
+        }
+        let (source_class, target_class) = (
+            equivalency::classify(&self.unit.dimensions),
+            equivalency::classify(&unit.dimensions),
+        );
+        let (Some(source_class), Some(target_class)) = (source_class, target_class) else {
+            return Err(Error::UnclassifiableDimension {
+                source: self.unit.dimension_id().map(str::to_owned),
+                target: unit.dimension_id().map(str::to_owned),
+            });
+        };
+        let relation = equivalency::relation(equivalence, source_class, target_class)?;
+        let si_target = relation.apply(&self.canonical_magnitude())?;
+        let magnitude = (si_target - &unit.offset) / &unit.factor;
+        Ok(Self::new(magnitude, unit.clone()))
+    }
+
+    fn plain_convert(&self, unit: &Unit) -> Result<Self, Error> {
         let mut value = self.canonical_magnitude();
         if self.scale != Scale::Difference {
             value -= &unit.offset;
@@ -322,6 +405,25 @@ impl Quantity {
         } else {
             Self::new(magnitude, unit.clone())
         })
+    }
+
+    /// Conversion when either side is a logarithmic level unit: the level and
+    /// the linear side meet in the canonical SI value.
+    fn logarithmic_convert(
+        &self,
+        unit: &Unit,
+        source: Option<&logarithmic::LevelUnit>,
+        target: Option<&logarithmic::LevelUnit>,
+    ) -> Result<Self, Error> {
+        let si_value = match source {
+            Some(source) => logarithmic::si_from_level(source, &self.magnitude)?,
+            None => self.canonical_magnitude(),
+        };
+        let magnitude = match target {
+            Some(target) => logarithmic::level_from_si(target, &si_value)?,
+            None => (&si_value - &unit.offset) / &unit.factor,
+        };
+        Ok(Self::new(magnitude, unit.clone()))
     }
 
     pub fn add(&self, rhs: &Self) -> Result<Self, Error> {

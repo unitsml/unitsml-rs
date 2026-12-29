@@ -439,7 +439,7 @@ dependencies = [
 [[package]]
 name = "unitsdb-rs"
 version = "0.1.0"
-source = "git+https://github.com/unitsml/unitsdb-rs?rev=969a131b8992930a6ff6f869291f1f0d7cb68d33#969a131b8992930a6ff6f869291f1f0d7cb68d33"
+source = "git+https://github.com/unitsml/unitsdb-rs?rev=9c7b211a4d8cd67609a8e348ac8229ca8983deb1#9c7b211a4d8cd67609a8e348ac8229ca8983deb1"
 dependencies = [
  "serde_json",
 ]

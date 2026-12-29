@@ -64,10 +64,12 @@ fn caller_registers_are_independent_and_failure_does_not_escape_a_partial_regist
         decode_register(Some(&broken)),
         Err(WireError::Algebra(Error::InvalidRegister(_)))
     ));
+    // A unit without a conversion path (octave, NISTu383) still refuses
+    // against the independent default register.
     assert!(matches!(
         decode_register(None)
             .unwrap()
-            .resolve(&[UnitTerm::new("NISTu230")]),
+            .resolve(&[UnitTerm::new("oct")]),
         Err(Error::MissingConversion(_))
     ));
 }

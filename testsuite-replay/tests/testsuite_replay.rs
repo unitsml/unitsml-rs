@@ -8,13 +8,13 @@
 //! JSON wire entry point, which is the path unitsml-python takes.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use asciiunits::Parser;
 use serde_json::{json, Value};
 use unitsml_rs::{evaluate_json, rational, Rational};
 
-fn corpus(relative: &str) -> Option<Value> {
+fn testsuite_root(relative: &str) -> Option<PathBuf> {
     let Some(root) = std::env::var_os("UNITSML_TESTSUITE_DIR") else {
         assert!(
             std::env::var_os("CI").is_none(),
@@ -23,9 +23,52 @@ fn corpus(relative: &str) -> Option<Value> {
         eprintln!("UNITSML_TESTSUITE_DIR unset: skipping {relative}");
         return None;
     };
-    let path = PathBuf::from(root).join(relative);
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-    Some(serde_json::from_str(&text).unwrap())
+    Some(PathBuf::from(root))
+}
+
+fn read_corpus(path: &Path) -> Value {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    serde_json::from_str(&text).unwrap()
+}
+
+fn corpus(relative: &str) -> Option<Value> {
+    let root = testsuite_root(relative)?;
+    Some(read_corpus(&root.join(relative)))
+}
+
+/// The newest `v<N>/<file>` generation present beside `<dir>/<file>`, or the
+/// unversioned file at the root when no generation exists (append-only
+/// generations, as unitsml-ruby replays them).
+fn newest_generation(dir: &Path, file: &str) -> PathBuf {
+    let mut newest: Option<(u64, PathBuf)> = None;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(number) = name
+                .strip_prefix('v')
+                .and_then(|number| number.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            let candidate = entry.path().join(file);
+            if candidate.is_file() && newest.as_ref().map_or(true, |(seen, _)| number > *seen) {
+                newest = Some((number, candidate));
+            }
+        }
+    }
+    newest
+        .map(|(_, path)| path)
+        .unwrap_or_else(|| dir.join(file))
+}
+
+fn corpus_generation(dir: &str, file: &str) -> Option<Value> {
+    let root = testsuite_root(&format!("{dir}/{file}"))?;
+    let path = newest_generation(&root.join(dir), file);
+    assert!(path.is_file(), "missing corpus {path:?}");
+    Some(read_corpus(&path))
 }
 
 struct Replay {
@@ -127,7 +170,7 @@ fn assert_quantity(
 
 #[test]
 fn f40_unitsml_quantities_match_ruby() {
-    let Some(data) = corpus("corpora/features/unitsml-quantities.json") else {
+    let Some(data) = corpus_generation("corpora/features", "unitsml-quantities.json") else {
         return;
     };
     let replay = Replay::new();
@@ -381,14 +424,42 @@ const CONVERSION_REFUSALS: &[(&str, &str)] = &[
     ),
 ];
 
+/// The wire error code an equivalence error row reports.
+fn equivalence_error_code(id: &str) -> &'static str {
+    match id {
+        "err-equivalence-unrelated-pair" => "equivalence_mismatch",
+        "err-equivalence-unclassifiable-dimension" => "unclassifiable_dimension",
+        "err-equivalence-unknown-name" => "unknown_equivalence",
+        "err-equivalence-refuses-difference" => "equivalence_difference",
+        other => panic!("unlisted equivalence error row {other}"),
+    }
+}
+
+/// Match a corpus `matches` pattern: literal parts separated by `.*`, with
+/// the regex escape `\*` read as a literal asterisk.
+fn matches_pattern(detail: &str, pattern: &str) -> bool {
+    let pattern = pattern.replace("\\*", "*");
+    let mut rest = detail;
+    for part in pattern.split(".*") {
+        if part.is_empty() {
+            continue;
+        }
+        let Some(index) = rest.find(part) else {
+            return false;
+        };
+        rest = &rest[index + part.len()..];
+    }
+    true
+}
+
 #[test]
 fn conversion_corpus_matches_ruby() {
-    let Some(data) = corpus("corpora/conversions/expected-conversions.json") else {
+    let Some(data) = corpus_generation("corpora/conversions", "expected-conversions.json") else {
         return;
     };
     let replay = Replay::new();
     let cases = data["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 25);
+    assert_eq!(cases.len(), 41);
     let refused: BTreeSet<&str> = CONVERSION_REFUSALS.iter().map(|(id, _)| *id).collect();
     assert_eq!(refused.len(), CONVERSION_REFUSALS.len());
     let mut replayed = BTreeSet::new();
@@ -399,13 +470,32 @@ fn conversion_corpus_matches_ruby() {
         }
         let text = |key: &str| row[key].as_str();
         let target = replay.operand(None, text("target"));
-        let result = match row["kind"].as_str().unwrap() {
-            "convert" => replay.value(json!({
-                "op": "convert",
-                "left": replay.operand(text("value"), text("unit_expression")),
-                "right": target,
-            })),
+        let convert = |left: Value| {
+            let mut request = json!({"op": "convert", "left": left, "right": target});
+            if let Some(equivalence) = text("equivalence") {
+                request["equivalence"] = json!(equivalence);
+            }
+            replay.wire(request)
+        };
+        match row["kind"].as_str().unwrap() {
+            "convert" => {
+                let reply = convert(replay.operand(text("value"), text("unit_expression")));
+                assert_eq!(reply["class"], "value", "{id}: {reply}");
+                assert!(row.get("definitions").is_none(), "{id}");
+                let result = &reply["value"];
+                assert_eq!(
+                    exact(result["magnitude"].as_str().unwrap()),
+                    exact(text("expected").unwrap()),
+                    "{id}"
+                );
+                assert_eq!(
+                    result["terms"],
+                    replay.resolved_terms(text("target").unwrap()),
+                    "{id}"
+                );
+            }
             "difference" => {
+                assert!(text("equivalence").is_none(), "{id}");
                 let delta = replay.value(json!({
                     "op": "subtract",
                     "left": replay.operand(text("value"), text("unit_expression")),
@@ -416,22 +506,45 @@ fn conversion_corpus_matches_ruby() {
                     "left": result_operand(&delta),
                     "right": target,
                 }));
+                assert!(row.get("definitions").is_none(), "{id}");
                 assert_eq!(converted["scale"], "difference", "{id}");
-                converted
+                assert_eq!(
+                    exact(converted["magnitude"].as_str().unwrap()),
+                    exact(text("expected").unwrap()),
+                    "{id}"
+                );
+                assert_eq!(
+                    converted["terms"],
+                    replay.resolved_terms(text("target").unwrap()),
+                    "{id}"
+                );
+            }
+            "error" => {
+                let reply = if id == "err-equivalence-refuses-difference" {
+                    let delta = replay.value(json!({
+                        "op": "subtract",
+                        "left": replay.operand(text("value"), text("unit_expression")),
+                        "right": replay.operand(text("other_value"), text("other_unit_expression")),
+                    }));
+                    convert(result_operand(&delta))
+                } else {
+                    convert(replay.operand(text("value"), text("unit_expression")))
+                };
+                assert_eq!(reply["class"], "error", "{id}: {reply}");
+                assert_eq!(
+                    reply["error"]["code"],
+                    equivalence_error_code(id),
+                    "{id}: {reply}"
+                );
+                let detail = reply["error"]["detail"].as_str().unwrap();
+                assert!(
+                    matches_pattern(detail, text("matches").unwrap()),
+                    "{id}: {detail:?} does not match {:?}",
+                    text("matches").unwrap()
+                );
             }
             other => panic!("{id}: unlisted {other} row needs a replay or a listed refusal"),
-        };
-        assert!(row.get("definitions").is_none(), "{id}");
-        assert_eq!(
-            exact(result["magnitude"].as_str().unwrap()),
-            exact(text("expected").unwrap()),
-            "{id}"
-        );
-        assert_eq!(
-            result["terms"],
-            replay.resolved_terms(text("target").unwrap()),
-            "{id}"
-        );
+        }
         replayed.insert(id);
     }
     let all: BTreeSet<&str> = cases
@@ -440,5 +553,71 @@ fn conversion_corpus_matches_ruby() {
         .collect();
     assert!(refused.is_subset(&all), "stale refusal ids");
     assert_eq!(replayed.len() + refused.len(), all.len());
-    assert_eq!(replayed.len(), 9);
+    assert_eq!(replayed.len(), 25);
+}
+
+#[test]
+fn ucum_corpus_matches_ruby() {
+    let Some(data) = corpus("corpora/ucum/expected-ucum.json") else {
+        return;
+    };
+    let replay = Replay::new();
+    let cases = data["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 32);
+    let mut kinds = 0;
+    let mut round_trips = 0;
+    for row in cases {
+        let id = row["id"].as_str().unwrap();
+        match row["kind"].as_str().unwrap() {
+            "to_ucum" => {
+                let code = replay.value(json!({
+                    "op": "to_ucum",
+                    "left": replay.operand(None, row["expression"].as_str()),
+                }));
+                assert_eq!(code, row["expected"], "{id}");
+                kinds += 1;
+            }
+            "from_ucum" => {
+                let result = replay.value(json!({"op": "from_ucum", "code": row["code"]}));
+                let expected = row["expected"].as_str().unwrap();
+                let identified = replay.value(json!({
+                    "op": "identify",
+                    "left": replay.operand(Some("1"), Some(expected)),
+                }));
+                assert_eq!(result["terms"], identified["terms"], "{id}");
+                if row["round_trip"] == true {
+                    let code = replay.value(json!({
+                        "op": "to_ucum",
+                        "left": {"terms": result["terms"]},
+                    }));
+                    assert_eq!(code, row["code"], "{id} round trip");
+                    round_trips += 1;
+                }
+                kinds += 1;
+            }
+            "ucum_error" => {
+                let request = if row["direction"] == "to" {
+                    json!({
+                        "op": "to_ucum",
+                        "left": replay.operand(None, row["expression"].as_str()),
+                    })
+                } else {
+                    json!({"op": "from_ucum", "code": row["code"]})
+                };
+                let reply = replay.wire(request.clone());
+                assert_eq!(reply["class"], "error", "{id}: {reply}");
+                assert_eq!(reply["error"]["code"], "ucum_error", "{id}: {reply}");
+                let detail = reply["error"]["detail"].as_str().unwrap();
+                assert!(
+                    matches_pattern(detail, row["matches"].as_str().unwrap()),
+                    "{id}: {detail:?} does not match {}",
+                    row["matches"]
+                );
+                kinds += 1;
+            }
+            other => panic!("{id}: unknown UCUM case kind {other}"),
+        }
+    }
+    assert_eq!(kinds, 32);
+    assert_eq!(round_trips, 9);
 }

@@ -86,7 +86,17 @@ impl Register {
                 return Err(Error::AffineComposition);
             }
             let dimensions = dimensions(record, &term.power, &mut Vec::new())?;
-            let (factor, offset) = self.affine(record, &mut Vec::new())?;
+            let (factor, offset) = if super::logarithmic::has_conversion(record) {
+                // A level unit has no linear canonical conversion: only the
+                // single unit at power 1 is a level, and its factor is the
+                // prefix factor scaling the level value.
+                if terms.len() != 1 || !term.power.is_one() {
+                    return Err(Error::MissingConversion(record_id(record)?.to_owned()));
+                }
+                (Rational::one(), Rational::zero())
+            } else {
+                self.affine(record, &mut Vec::new())?
+            };
             if !offset.is_zero() && (terms.len() != 1 || !term.power.is_one()) {
                 return Err(Error::AffineComposition);
             }
@@ -110,47 +120,65 @@ impl Register {
         record: Record,
         seen: &mut Vec<&'static str>,
     ) -> Result<(Rational, Rational), Error> {
-        let id = record_id(record)?;
-        // A caller registration applies only to the unit the request names,
-        // not to units reached through its si_derived_bases/root_units chain
-        // (unitsml-ruby Conversion::Register#entry_for is consulted only for
-        // the directly identified unit). The top-level call has an empty chain.
-        if seen.is_empty() {
-            if let Some(entry) = self.entries.get(id) {
-                return Ok((entry.factor.clone(), entry.offset.clone()));
-            }
-        }
-        if let Some(affine) = canonical(record)? {
-            return Ok(affine);
-        }
-        if (base_dimension(id).is_some() && id != "NISTu27") || id == "NISTu61" {
-            return Ok((Rational::one(), Rational::zero()));
-        }
-        visit(id, seen, |seen| {
-            let mut factor = Rational::one();
-            for entry in chain(record).ok_or_else(|| Error::MissingConversion(id.to_owned()))? {
-                let target = target(entry)?;
-                let (base, offset) = self.affine(target, seen)?;
-                if !offset.is_zero() {
-                    return Err(Error::AffineComposition);
-                }
-                let prefix = prefix_factor(
-                    entry
-                        .pointer("/prefix_reference/id")
-                        .and_then(Value::as_str),
-                )?;
-                factor *= pow_exact(&(base * prefix), &power(entry)?)?;
-            }
-            Ok((factor, Rational::zero()))
-        })
+        affine_with(Some(&self.entries), record, seen)
     }
 }
 
-fn unit(key: &str) -> Result<Record, Error> {
+/// `[factor, offset]` of one unit record at power 1 through the UnitsDB
+/// canonical conversion data only (no caller registration), as unitsml-ruby
+/// `Conversion.record_factor` computes it.
+pub(crate) fn record_factor(record: Record) -> Result<(Rational, Rational), Error> {
+    affine_with(None, record, &mut Vec::new())
+}
+
+fn affine_with(
+    entries: Option<&BTreeMap<String, Registration>>,
+    record: Record,
+    seen: &mut Vec<&'static str>,
+) -> Result<(Rational, Rational), Error> {
+    let id = record_id(record)?;
+    // A caller registration applies only to the unit the request names,
+    // not to units reached through its si_derived_bases/root_units chain
+    // (unitsml-ruby Conversion::Register#entry_for is consulted only for
+    // the directly identified unit). The top-level call has an empty chain.
+    if seen.is_empty() {
+        if let Some(entry) = entries.and_then(|entries| entries.get(id)) {
+            return Ok((entry.factor.clone(), entry.offset.clone()));
+        }
+    }
+    if let Some(affine) = canonical(record)? {
+        return Ok(affine);
+    }
+    if (base_dimension(id).is_some() && id != "NISTu27") || id == "NISTu61" {
+        return Ok((Rational::one(), Rational::zero()));
+    }
+    visit(id, seen, |seen| {
+        let mut factor = Rational::one();
+        for entry in chain(record).ok_or_else(|| Error::MissingConversion(id.to_owned()))? {
+            let target = target(entry)?;
+            let (base, offset) = affine_with(entries, target, seen)?;
+            if !offset.is_zero() {
+                return Err(Error::AffineComposition);
+            }
+            let prefix = prefix_factor(
+                entry
+                    .pointer("/prefix_reference/id")
+                    .and_then(Value::as_str),
+            )?;
+            factor *= pow_exact(&(base * prefix), &power(entry)?)?;
+        }
+        Ok((factor, Rational::zero()))
+    })
+}
+
+pub(crate) fn find_unit(key: &str) -> Option<Record> {
     find(Lookup::UnitId, key)
         .or_else(|| find(Lookup::UnitSymbol, key))
         .or_else(|| find(Lookup::UnitUri, key))
-        .ok_or_else(|| Error::UnknownUnit(key.to_owned()))
+}
+
+fn unit(key: &str) -> Result<Record, Error> {
+    find_unit(key).ok_or_else(|| Error::UnknownUnit(key.to_owned()))
 }
 
 fn record_id(record: Record) -> Result<&'static str, Error> {
@@ -167,7 +195,15 @@ fn scale(record: Record) -> Result<Scale, Error> {
         .ok_or_else(|| Error::UnsupportedScale("missing scale reference".to_owned()))?;
     let properties = &find(Lookup::ScaleId, id)
         .ok_or_else(|| Error::UnsupportedScale(id.to_owned()))?["properties"];
-    if properties["continuous"] != true || properties["logarithmic"] != false {
+    if properties["continuous"] != true {
+        return Err(Error::UnsupportedScale(id.to_owned()));
+    }
+    if properties["logarithmic"] == true {
+        // Logarithmic scales carry level units; unitsml-ruby classifies them
+        // as ratio-scaled (only interval scale references are intervals).
+        return Ok(Scale::Ratio);
+    }
+    if properties["logarithmic"] != false {
         return Err(Error::UnsupportedScale(id.to_owned()));
     }
     if properties["ratio"] == true {
@@ -225,9 +261,11 @@ fn power(entry: &Value) -> Result<Rational, Error> {
 }
 
 fn prefix(key: &str) -> Result<Record, Error> {
-    find(Lookup::PrefixId, key)
-        .or_else(|| find(Lookup::PrefixSymbol, key))
-        .ok_or_else(|| Error::UnknownPrefix(key.to_owned()))
+    find_prefix(key).ok_or_else(|| Error::UnknownPrefix(key.to_owned()))
+}
+
+pub(crate) fn find_prefix(key: &str) -> Option<Record> {
+    find(Lookup::PrefixId, key).or_else(|| find(Lookup::PrefixSymbol, key))
 }
 
 fn prefix_power(record: Record) -> Result<Rational, Error> {
@@ -238,7 +276,7 @@ fn prefix_power(record: Record) -> Result<Rational, Error> {
     pow_exact(&base, &power(record)?)
 }
 
-fn prefix_factor(key: Option<&str>) -> Result<Rational, Error> {
+pub(crate) fn prefix_factor(key: Option<&str>) -> Result<Rational, Error> {
     match key {
         Some(key) => prefix_power(prefix(key)?),
         None => Ok(Rational::one()),
@@ -270,11 +308,24 @@ fn dimensions(
         }
         return Ok(BTreeMap::from([(name.to_owned(), exponent.clone())]));
     }
-    let entries = record
+    let canonical_roots = record
         .pointer("/canonical_conversion/root_units")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .or_else(|| chain(record));
+        .and_then(Value::as_array);
+    if canonical_roots.is_none() && super::logarithmic::has_conversion(record) {
+        // A level unit's dimension is its reference unit's (unitsml-ruby
+        // Conversion.unit_dimensions); no reference unit is dimensionless.
+        let Some(reference) = record
+            .get("logarithmic_conversion")
+            .and_then(|conversion| conversion.get("reference_unit"))
+            .and_then(|reference| reference.get("id"))
+            .and_then(Value::as_str)
+        else {
+            return Ok(Dimensions::new());
+        };
+        let target = unit(reference)?;
+        return visit(id, seen, |seen| dimensions(target, exponent, seen));
+    }
+    let entries = canonical_roots.map(Vec::as_slice).or_else(|| chain(record));
     let Some(entries) = entries else {
         return Ok(scaled_dimensions(quantity_dimensions(record)?, exponent));
     };

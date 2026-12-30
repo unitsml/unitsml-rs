@@ -23,6 +23,7 @@ unitsdb-locale = { version = "0.1.4", git = "https://github.com/unitsml/unitsdb-
 num-bigint = "0.4.6"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 serde_json = "1.0"
 
 [profile.release]

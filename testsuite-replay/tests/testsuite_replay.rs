@@ -353,85 +353,19 @@ fn f40_refusal(replay: &Replay, id: &str, source_error: &str) {
     );
 }
 
-/// Rows this crate cannot replay, with the reason. The crate has no XML
-/// conversion-definition interpreter (see README), so every row whose
-/// expectation depends on executing or resolving a `*ConversionFrom`
-/// element is refused here rather than replayed against canonical data.
-const CONVERSION_REFUSALS: &[(&str, &str)] = &[
-    (
-        "degc-to-k-definition",
-        "executes a Float64ConversionFrom definition",
-    ),
-    (
-        "degc-to-degf-definition",
-        "executes a Float64ConversionFrom definition",
-    ),
-    (
-        "degc-100-to-degf-definition",
-        "executes a Float64ConversionFrom definition",
-    ),
-    (
-        "diff-degc-to-k-definition",
-        "executes a Float64ConversionFrom definition",
-    ),
-    (
-        "def-degc-forward-inverse-exact",
-        "XML conversion-definition interpreter",
-    ),
-    (
-        "def-degf-five-ninths-exact",
-        "XML conversion-definition interpreter",
-    ),
-    (
-        "def-percent-to-one-exact",
-        "XML conversion-definition interpreter",
-    ),
-    (
-        "def-non-exact-preserves-precision",
-        "XML conversion-definition interpreter",
-    ),
-    (
-        "resolve-document-local-fragment",
-        "resolves an XML initialUnit reference",
-    ),
-    (
-        "resolve-register-fragment-fallback",
-        "resolves an XML initialUnit reference",
-    ),
-    (
-        "resolve-reference-uri",
-        "resolves an XML initialUnit reference",
-    ),
-    (
-        "err-affine-definition-at-power",
-        "refusal comes from a conversion definition",
-    ),
-    (
-        "err-definition-disagrees-with-canonical",
-        "checks a definition against canonical data",
-    ),
-    (
-        "err-unresolvable-initial-unit",
-        "resolves an XML initialUnit reference",
-    ),
-    (
-        "err-special-conversion-refused",
-        "classifies a SpecialConversionFrom element",
-    ),
-    (
-        "err-wsdl-conversion-refused",
-        "classifies a WSDLConversionFrom element",
-    ),
-];
-
-/// The wire error code an equivalence error row reports.
-fn equivalence_error_code(id: &str) -> &'static str {
+/// The wire error code a conversion error row reports.
+fn conversion_error_code(id: &str) -> &'static str {
     match id {
         "err-equivalence-unrelated-pair" => "equivalence_mismatch",
         "err-equivalence-unclassifiable-dimension" => "unclassifiable_dimension",
         "err-equivalence-unknown-name" => "unknown_equivalence",
         "err-equivalence-refuses-difference" => "equivalence_difference",
-        other => panic!("unlisted equivalence error row {other}"),
+        "err-affine-definition-at-power"
+        | "err-definition-disagrees-with-canonical"
+        | "err-unresolvable-initial-unit"
+        | "err-special-conversion-refused"
+        | "err-wsdl-conversion-refused" => "conversion_error",
+        other => panic!("unlisted conversion error row {other}"),
     }
 }
 
@@ -460,20 +394,19 @@ fn conversion_corpus_matches_ruby() {
     let replay = Replay::new();
     let cases = data["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 41);
-    let refused: BTreeSet<&str> = CONVERSION_REFUSALS.iter().map(|(id, _)| *id).collect();
-    assert_eq!(refused.len(), CONVERSION_REFUSALS.len());
     let mut replayed = BTreeSet::new();
     for row in cases {
         let id = row["id"].as_str().unwrap();
-        if refused.contains(id) {
-            continue;
-        }
         let text = |key: &str| row[key].as_str();
         let target = replay.operand(None, text("target"));
+        let definitions = row.get("definitions").cloned();
         let convert = |left: Value| {
             let mut request = json!({"op": "convert", "left": left, "right": target});
             if let Some(equivalence) = text("equivalence") {
                 request["equivalence"] = json!(equivalence);
+            }
+            if let Some(definitions) = &definitions {
+                request["definitions"] = definitions.clone();
             }
             replay.wire(request)
         };
@@ -481,7 +414,6 @@ fn conversion_corpus_matches_ruby() {
             "convert" => {
                 let reply = convert(replay.operand(text("value"), text("unit_expression")));
                 assert_eq!(reply["class"], "value", "{id}: {reply}");
-                assert!(row.get("definitions").is_none(), "{id}");
                 let result = &reply["value"];
                 assert_eq!(
                     exact(result["magnitude"].as_str().unwrap()),
@@ -501,12 +433,9 @@ fn conversion_corpus_matches_ruby() {
                     "left": replay.operand(text("value"), text("unit_expression")),
                     "right": replay.operand(text("other_value"), text("other_unit_expression")),
                 }));
-                let converted = replay.value(json!({
-                    "op": "convert",
-                    "left": result_operand(&delta),
-                    "right": target,
-                }));
-                assert!(row.get("definitions").is_none(), "{id}");
+                let reply = convert(result_operand(&delta));
+                assert_eq!(reply["class"], "value", "{id}: {reply}");
+                let converted = &reply["value"];
                 assert_eq!(converted["scale"], "difference", "{id}");
                 assert_eq!(
                     exact(converted["magnitude"].as_str().unwrap()),
@@ -519,8 +448,75 @@ fn conversion_corpus_matches_ruby() {
                     "{id}"
                 );
             }
+            "definition" => {
+                let mut request = json!({"op": "definition", "xml": row["xml"]});
+                if let Some(document_units) = row.get("document_units") {
+                    request["document_units"] = document_units.clone();
+                }
+                let metadata = replay.value(request.clone());
+                assert_eq!(metadata["exact"], row["exact"], "{id}: exactness");
+                for (name, expected) in row
+                    .get("lexical")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten()
+                {
+                    assert_eq!(metadata["lexical"][name], *expected, "{id}: lexical {name}");
+                }
+                for operation in row["operations"].as_array().unwrap() {
+                    let mut apply = request.clone();
+                    apply["direction"] = operation["op"].clone();
+                    apply["input"] = operation["input"].clone();
+                    let reply = replay.value(apply);
+                    assert_eq!(
+                        exact(reply["value"].as_str().unwrap()),
+                        exact(operation["expected"].as_str().unwrap()),
+                        "{id}: {} {}",
+                        operation["op"],
+                        operation["input"]
+                    );
+                }
+            }
+            "resolve" => {
+                let mut request = json!({"op": "resolve_initial_unit", "xml": row["xml"]});
+                if let Some(document_units) = row.get("document_units") {
+                    request["document_units"] = document_units.clone();
+                }
+                let reply = replay.value(request);
+                if let Some(expected) = text("resolves_to") {
+                    assert_eq!(reply["source"], "document", "{id}: {reply}");
+                    assert_eq!(reply["document_unit"], expected, "{id}");
+                } else if let Some(identifier) = text("resolves_to_identifier") {
+                    assert_eq!(reply["source"], "register", "{id}: {reply}");
+                    assert!(
+                        reply["identifiers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|value| value == identifier),
+                        "{id}: {reply}"
+                    );
+                } else {
+                    panic!("{id}: resolve case names no expectation");
+                }
+            }
             "error" => {
-                let reply = if id == "err-equivalence-refuses-difference" {
+                let reply = if text("operation") == Some("canonical") {
+                    let mut request = json!({
+                        "op": "canonical",
+                        "left": replay.operand(None, text("expression")),
+                    });
+                    if let Some(definitions) = &definitions {
+                        request["definitions"] = definitions.clone();
+                    }
+                    replay.wire(request)
+                } else if let Some(xml) = text("xml") {
+                    let mut request = json!({"op": "resolve_initial_unit", "xml": xml});
+                    if let Some(document_units) = row.get("document_units") {
+                        request["document_units"] = document_units.clone();
+                    }
+                    replay.wire(request)
+                } else if id == "err-equivalence-refuses-difference" {
                     let delta = replay.value(json!({
                         "op": "subtract",
                         "left": replay.operand(text("value"), text("unit_expression")),
@@ -530,10 +526,11 @@ fn conversion_corpus_matches_ruby() {
                 } else {
                     convert(replay.operand(text("value"), text("unit_expression")))
                 };
+                assert_eq!(row["error"], "ConversionError", "{id}");
                 assert_eq!(reply["class"], "error", "{id}: {reply}");
                 assert_eq!(
                     reply["error"]["code"],
-                    equivalence_error_code(id),
+                    conversion_error_code(id),
                     "{id}: {reply}"
                 );
                 let detail = reply["error"]["detail"].as_str().unwrap();
@@ -543,7 +540,7 @@ fn conversion_corpus_matches_ruby() {
                     text("matches").unwrap()
                 );
             }
-            other => panic!("{id}: unlisted {other} row needs a replay or a listed refusal"),
+            other => panic!("{id}: unlisted {other} row"),
         }
         replayed.insert(id);
     }
@@ -551,9 +548,8 @@ fn conversion_corpus_matches_ruby() {
         .iter()
         .map(|row| row["id"].as_str().unwrap())
         .collect();
-    assert!(refused.is_subset(&all), "stale refusal ids");
-    assert_eq!(replayed.len() + refused.len(), all.len());
-    assert_eq!(replayed.len(), 25);
+    assert_eq!(replayed, all);
+    assert_eq!(replayed.len(), 41);
 }
 
 #[test]

@@ -81,6 +81,13 @@ same codes, refusing empty codes, broken atoms, and unknown atoms with
 Local package installation requires the separately packaged `unitsdb-rs 0.1.0`
 artifact. Neither crate needs a runtime network lookup.
 
+The `localization` module (Cargo feature `localization`, enabled by default)
+renders localized display names and expressions through the `unitsdb-locale`
+crate, which embeds a large conformance corpus. Builds that only need the
+quantity algebra and the JSON ABI can disable default features
+(`unitsml-rs = { ..., default-features = false }`) to leave `unitsdb-locale`
+out of the dependency graph.
+
 ## C and JSON entry points
 
 The native library exports ABI version 1 through `include/unitsml.h`. Pass a

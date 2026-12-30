@@ -1,3 +1,5 @@
+#![cfg(feature = "localization")]
+
 use std::sync::OnceLock;
 
 use unitsml_rs::localization::{identity, Localization};

@@ -3,6 +3,7 @@ mod asciiunits;
 pub mod equivalency;
 mod ffi;
 mod kind;
+#[cfg(feature = "localization")]
 pub mod localization;
 mod logarithmic;
 mod register;

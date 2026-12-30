@@ -39,13 +39,35 @@ class `indeterminate`; other typed refusals have class `error`; `Ok` is a value.
 vector. The vector must match the pinned structure and any coefficients already
 published by UnitsDB must agree within the reference relative tolerance of
 10⁻⁹ (exact at zero). Register instances are independent. No exchange-rate or
-discrete operations, XML conversion-definition interpreter, uncertainty, or GUM
-evaluator are provided. Unknown units and conversions without a usable
-structural path are refused. If decomposition disagrees with the register's
-primary quantity dimension, resolution returns
-`Error::InconsistentDimensions` naming the conflicting record. Affine composition and irrational factor
-powers are refused. A product whose individually irrational factors would cancel
-is outside this resolved-leaf profile.
+discrete operations, uncertainty, or GUM evaluator are provided. Unknown units
+and conversions without a usable structural path are refused. If decomposition
+disagrees with the register's primary quantity dimension, resolution returns
+`Error::InconsistentDimensions` naming the conflicting record. Affine
+composition and irrational factor powers are refused. A product whose
+individually irrational factors would cancel is outside this resolved-leaf
+profile.
+
+Conversion definitions follow the UnitsML 1.0 conversion elements with the
+semantics of unitsml-ruby `Unitsml::Conversion::Definition`.
+`Definition::from_xml` reads the first `Float64ConversionFrom`,
+`SpecialConversionFrom`, or `WSDLConversionFrom` element from XML (a bare
+element or one nested in a `Unit`/`Conversions` document) and preserves the
+lexical decimal attributes (`initialAddend`, `multiplicand`, `divisor`,
+`finalAddend`; XSD defaults 0, 1, 1, 0) verbatim. `forward` evaluates
+`d + (b / c)(x + a)` and `inverse` evaluates `(c / b)(y - d) - a` in exact
+rationals; `exact` reports the reference truthy spellings (`true`, `t`, `1`,
+`y`, `yes`, in any case; anything else is not exact). `SpecialConversionFrom` and
+`WSDLConversionFrom` refuse as not executable, never approximated.
+`Definition::resolve_initial_unit` resolves a `#fragment` initialUnit against
+caller `document_units` first, then the register (`#fragment` and IRDI forms
+through unit identifiers, `http…` URIs through reference URIs); an unresolvable
+URI refuses with `Error::Conversion` naming it. `Definitions` (keyed by unit
+identifier or symbol) attach to a `Register` with `Register::set_definitions`:
+a definition replaces its unit's canonical factor and offset (never applied in
+sequence), must agree with canonical data within the 1e-9 relative tolerance,
+takes precedence over a register entry, and an affine definition (non-zero
+addends) is legal only at power 1. Fractional unit powers use the same
+exact-root path as canonical data.
 
 A logarithmic level unit is a single unit at power 1 whose UnitsDB record
 carries `logarithmic_conversion` (`L = coefficient * log_base(x / x0)`,
@@ -100,7 +122,8 @@ returned buffer with `unitsml_free_json_v1`. Rust callers can also use
 ```
 
 Operations are `identify`, `resolve`, `convert`, `add`, `subtract`, `multiply`, `divide`,
-`compare`, `ratio`, `scale`, `divide_by`, `to_ucum`, and `from_ucum`. An operand has a string `value`,
+`compare`, `ratio`, `scale`, `divide_by`, `to_ucum`, `from_ucum`, `canonical`,
+`definition`, and `resolve_initial_unit`. An operand has a string `value`,
 optional boolean `difference`, and either `model` or `terms`. A term has a
 string `unit` and optional string `prefix` and `power`. Omitting both unit forms
 makes a scalar. `convert` needs only the target unit on the right, and accepts
@@ -108,9 +131,22 @@ an optional `equivalence` string (`spectral`, `mass_energy`, or
 `temperature_energy`). `scale` and `divide_by` take a string `scalar`. `to_ucum`
 takes an operand (`model` or `terms`; `value` is ignored) and returns the UCUM
 code string; `from_ucum` takes a string `code` and returns the identified
-`terms`. Optional `register` entries supply `unit`, `dimensions`, `factor`, and
-`offset` (default zero). Numeric fields and register dimension exponents are
-exact strings.
+`terms`. `canonical` takes an operand (`model` or `terms`; `value` is ignored)
+and returns the canonical `factor` and `offset` strings of the expression,
+including any supplied definitions. Optional `register` entries supply `unit`,
+`dimensions`, `factor`, and `offset` (default zero). Optional `definitions`
+entries supply `key` and `xml`: a `Float64ConversionFrom` element replacing the
+canonical data of the named unit (identifier or symbol) for this request, as
+`Register::set_definitions` does. `definition` takes a conversion element `xml`
+and optional `document_units` (an object mapping a `#fragment` id to a caller
+value); it returns `kind`, `id`, `exact`, `initial_unit`, and the `lexical`
+decimals (`initial_addend`, `multiplicand`, `divisor`, `final_addend`). Adding
+`direction` (`forward` or `inverse`) and exact string `input` also returns the
+evaluated `value`. `resolve_initial_unit` takes `xml` and optional
+`document_units` and returns `source: "document"` with the caller's
+`document_unit` value, or `source: "register"` with the record `id`,
+`identifiers`, and first `symbol`. Numeric fields and register dimension
+exponents are exact strings.
 
 Replies carry `abi_version` and `class`. An `identify` value contains exact `magnitude` and resolved `terms`. A conversion-ready quantity value contains `magnitude`,
 `canonical_magnitude`, `dimension_id`, `dimensions`, `scale`, and resolved
@@ -120,7 +156,10 @@ Replies carry `abi_version` and `class`. An `identify` value contains exact `mag
 `detail`. Beyond the base conversion and register codes, `convert` refusals use
 `unknown_equivalence`, `unclassifiable_dimension`, `equivalence_mismatch`,
 `equivalence_difference`, `conversion_error`, and `inexact_power`; UCUM
-refusals use `ucum_error`.
+refusals use `ucum_error`. Conversion-definition refusals — non-executable
+`SpecialConversionFrom`/`WSDLConversionFrom`, an affine definition at a power,
+a definition disagreeing with canonical data, and an unresolvable
+`initialUnit` — use `conversion_error` with the reference diagnostic text.
 
 The same caller register decoder is available to Rust callers through
 `decode_register(Option<&serde_json::Value>) -> Result<Register, WireError>`.
@@ -128,7 +167,9 @@ Pass `None` for an independent default register or a reference to the existing
 array of `{unit, dimensions, factor, offset?}` entries. Failures retain their
 typed algebra error or malformed-field detail. A failed decode returns no
 partially populated register. Duplicate unit definitions keep the existing
-last-entry behavior.
+last-entry behavior. `decode_definitions(Option<&serde_json::Value>) ->
+Result<Definitions, WireError>` decodes the `definitions` array (`{key, xml}`
+entries) the same way; attach the result with `Register::set_definitions`.
 
 ## Testsuite replay
 
@@ -136,9 +177,10 @@ last-entry behavior.
 unitsml-testsuite F40 quantity rows, the newest conversion corpus generation
 (`corpora/conversions/v2/...` when present, falling back to the root file), and
 the UCUM corpus at the commit unitsml-ruby pins. Unit text goes through the
-AsciiUnits Rust parser, which is a dependency of that package only. Rows that
-need an XML conversion-definition interpreter are listed as refusals with a
-reason. CI checks out the pinned testsuite and runs:
+AsciiUnits Rust parser, which is a dependency of that package only. Every
+conversion corpus row replays, including caller conversion definitions,
+definition evaluation, `initialUnit` resolution, and their refusals. CI checks
+out the pinned testsuite and runs:
 
 ```sh
 UNITSML_TESTSUITE_DIR=path/to/unitsml-testsuite \

@@ -1,3 +1,4 @@
+use super::definition::Definitions;
 use super::{rational, Dimensions, Error, IdentifiedUnit, Rational, Scale, Unit, UnitTerm};
 use num_traits::{One, Signed, ToPrimitive, Zero};
 use serde_json::Value;
@@ -17,9 +18,21 @@ pub struct Registration {
 #[derive(Debug, Default)]
 pub struct Register {
     entries: BTreeMap<String, Registration>,
+    definitions: Definitions,
 }
 
 impl Register {
+    /// Attach caller conversion definitions. A definition replaces the
+    /// canonical factor/offset of its unit; it takes precedence over a
+    /// matching register entry and is never applied in sequence.
+    pub fn set_definitions(&mut self, definitions: Definitions) {
+        self.definitions = definitions;
+    }
+
+    pub fn definitions(&self) -> &Definitions {
+        &self.definitions
+    }
+
     pub fn insert(&mut self, identity: &str, entry: Registration) -> Result<(), Error> {
         let record = unit(identity)?;
         let id = record_id(record)?;
@@ -80,30 +93,47 @@ impl Register {
             let record = unit(&term.unit)?;
             let scale = scale(record)?;
             let prefix = prefix_factor(term.prefix.as_deref())?;
-            if scale == Scale::Interval
-                && (terms.len() != 1 || !term.power.is_one() || !prefix.is_one())
+            let (dimensions, factor, offset) = if let Some(definition) =
+                self.definitions.for_record(record)
             {
-                return Err(Error::AffineComposition);
-            }
-            let dimensions = dimensions(record, &term.power, &mut Vec::new())?;
-            let (factor, offset) = if super::logarithmic::has_conversion(record) {
-                // A level unit has no linear canonical conversion: only the
-                // single unit at power 1 is a level, and its factor is the
-                // prefix factor scaling the level value.
-                if terms.len() != 1 || !term.power.is_one() {
-                    return Err(Error::MissingConversion(record_id(record)?.to_owned()));
+                // A supplied definition replaces the canonical factor and
+                // offset for its unit — the two paths are never applied in
+                // sequence.
+                let (factor, offset) =
+                    super::definition::definition_term(definition, &term.power, &prefix, record)?;
+                if !offset.is_zero() && (terms.len() != 1 || !term.power.is_one()) {
+                    return Err(Error::AffineComposition);
                 }
-                (Rational::one(), Rational::zero())
+                let dimensions = dimensions(record, &term.power, &mut Vec::new())?;
+                (dimensions, factor, offset)
             } else {
-                self.affine(record, &mut Vec::new())?
+                if scale == Scale::Interval
+                    && (terms.len() != 1 || !term.power.is_one() || !prefix.is_one())
+                {
+                    return Err(Error::AffineComposition);
+                }
+                let dimensions = dimensions(record, &term.power, &mut Vec::new())?;
+                let (factor, offset) = if super::logarithmic::has_conversion(record) {
+                    // A level unit has no linear canonical conversion: only the
+                    // single unit at power 1 is a level, and its factor is the
+                    // prefix factor scaling the level value.
+                    if terms.len() != 1 || !term.power.is_one() {
+                        return Err(Error::MissingConversion(record_id(record)?.to_owned()));
+                    }
+                    (Rational::one(), Rational::zero())
+                } else {
+                    self.affine(record, &mut Vec::new())?
+                };
+                if !offset.is_zero() && (terms.len() != 1 || !term.power.is_one()) {
+                    return Err(Error::AffineComposition);
+                }
+                let factor = pow_exact(&(factor * prefix), &term.power)?;
+                (dimensions, factor, offset)
             };
-            if !offset.is_zero() && (terms.len() != 1 || !term.power.is_one()) {
-                return Err(Error::AffineComposition);
-            }
             let leaf = Unit {
                 terms: vec![term.clone()],
                 dimensions,
-                factor: pow_exact(&(factor * prefix), &term.power)?,
+                factor,
                 offset,
                 scale,
             };
@@ -215,7 +245,7 @@ fn scale(record: Record) -> Result<Scale, Error> {
     }
 }
 
-fn canonical(record: Record) -> Result<Option<(Rational, Rational)>, Error> {
+pub(crate) fn canonical(record: Record) -> Result<Option<(Rational, Rational)>, Error> {
     let Some(conversion) = record
         .get("canonical_conversion")
         .filter(|value| !value.is_null())
@@ -371,7 +401,7 @@ fn visit<T>(
     result
 }
 
-fn pow_exact(base: &Rational, exponent: &Rational) -> Result<Rational, Error> {
+pub(crate) fn pow_exact(base: &Rational, exponent: &Rational) -> Result<Rational, Error> {
     let numerator = exponent
         .numer()
         .to_i32()

@@ -1,3 +1,4 @@
+use crate::definition::{Definition, Definitions, DocumentUnits, ResolvedInitialUnit};
 use crate::IdentifiedQuantity;
 use crate::{
     from_ucum, rational, terms_from_asciiunits, to_ucum, to_ucum_model, Error, Quantity, Rational,
@@ -123,6 +124,106 @@ pub fn decode_register(entries: Option<&Value>) -> Result<Register, WireError> {
     Ok(db)
 }
 
+/// Decode caller conversion definitions using the structural ABI-v1 array
+/// format: `{"key", "xml"}` entries mapping a unit identifier or symbol to a
+/// UnitsML conversion element. Missing entries select no definitions.
+/// Non-executable kinds (`SpecialConversionFrom`, `WSDLConversionFrom`) and
+/// malformed XML refuse with their conversion error.
+pub fn decode_definitions(entries: Option<&Value>) -> Result<Definitions, WireError> {
+    let mut definitions = Definitions::new();
+    if let Some(entries) = entries {
+        let entries = entries.as_array().ok_or_else(|| invalid("definitions"))?;
+        if entries.len() > 256 {
+            return Err(Error::ResourceLimit.into());
+        }
+        for entry in entries {
+            fields(entry, &["key", "xml"], "definition fields")?;
+            let key = text(&entry["key"], "definition.key")?;
+            let xml = text(&entry["xml"], "definition.xml")?;
+            definitions.insert(key, Definition::from_xml(xml, DocumentUnits::new())?);
+        }
+    }
+    Ok(definitions)
+}
+
+fn document_units(value: Option<&Value>) -> Result<DocumentUnits, WireError> {
+    match value {
+        None => Ok(DocumentUnits::new()),
+        Some(Value::Object(entries)) => Ok(entries
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()),
+        Some(_) => Err(invalid("document_units")),
+    }
+}
+
+fn evaluate_definition(request: &Value) -> Result<Value, WireError> {
+    let xml = text(&request["xml"], "xml")?;
+    let definition = Definition::from_xml(xml, document_units(request.get("document_units"))?)?;
+    let model = definition.model();
+    let mut output = json!({
+        "kind": model.kind.element_name(),
+        "id": &model.id,
+        "exact": definition.exact(),
+        "initial_unit": &model.initial_unit,
+        "lexical": {
+            "initial_addend": model.lexical_decimal("initial_addend"),
+            "multiplicand": model.lexical_decimal("multiplicand"),
+            "divisor": model.lexical_decimal("divisor"),
+            "final_addend": model.lexical_decimal("final_addend"),
+        },
+    });
+    match (request.get("direction"), request.get("input")) {
+        (None, None) => {}
+        (Some(direction), Some(input)) => {
+            let direction = text(direction, "direction")?;
+            let apply = match direction {
+                "forward" => Definition::forward,
+                "inverse" => Definition::inverse,
+                _ => return Err(invalid("direction")),
+            };
+            let input = number(input, "input")?;
+            output["value"] = json!(apply(&definition, &input)?.to_string());
+        }
+        (Some(_), None) => return Err(invalid("input")),
+        (None, Some(_)) => return Err(invalid("direction")),
+    }
+    Ok(output)
+}
+
+fn resolve_initial_unit(request: &Value) -> Result<Value, WireError> {
+    let xml = text(&request["xml"], "xml")?;
+    let definition = Definition::from_xml(xml, document_units(request.get("document_units"))?)?;
+    Ok(match definition.resolve_initial_unit()? {
+        ResolvedInitialUnit::Document(value) => json!({
+            "source": "document",
+            "document_unit": value,
+        }),
+        ResolvedInitialUnit::Register(record) => {
+            let identifiers: Vec<&str> = record
+                .get("identifiers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|identifier| identifier.get("id").and_then(Value::as_str))
+                .collect();
+            let symbol = record
+                .get("symbols")
+                .and_then(Value::as_array)
+                .and_then(|symbols| symbols.first())
+                .and_then(|symbol| symbol.get("id"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            json!({
+                "source": "register",
+                "id": identifiers.first().copied(),
+                "identifiers": identifiers,
+                "symbol": symbol,
+            })
+        }
+    })
+}
+
 fn evaluate(request: &Value) -> Result<Value, WireError> {
     fields(
         request,
@@ -134,11 +235,23 @@ fn evaluate(request: &Value) -> Result<Value, WireError> {
             "register",
             "equivalence",
             "code",
+            "definitions",
+            "document_units",
+            "xml",
+            "direction",
+            "input",
         ],
         "request fields",
     )?;
     let op = text(&request["op"], "op")?;
-    let db = decode_register(request.get("register"))?;
+    let mut db = decode_register(request.get("register"))?;
+    db.set_definitions(decode_definitions(request.get("definitions"))?);
+    if op == "definition" {
+        return evaluate_definition(request);
+    }
+    if op == "resolve_initial_unit" {
+        return resolve_initial_unit(request);
+    }
     if op == "identify" {
         let left = &request["left"];
         let unit = db.identify(&unit_terms(left)?)?;
@@ -155,6 +268,13 @@ fn evaluate(request: &Value) -> Result<Value, WireError> {
         let code = text(&request["code"], "code")?;
         let terms = db.identify(&from_ucum(code)?)?;
         return Ok(json!({"terms": terms_json(terms.terms())}));
+    }
+    if op == "canonical" {
+        let resolved = db.resolve(&unit_terms(&request["left"])?)?;
+        return Ok(json!({
+            "factor": resolved.factor().to_string(),
+            "offset": resolved.offset().to_string(),
+        }));
     }
     let left = quantity(&db, &request["left"])?;
     let right = || quantity(&db, &request["right"]);

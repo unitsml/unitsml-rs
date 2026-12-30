@@ -50,6 +50,9 @@ jobs:
         run: cargo +${{ matrix.rust }} test --all-targets
       - name: cargo build --lib
         run: cargo +${{ matrix.rust }} build --lib
+      - name: cargo check --all-targets --no-default-features
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        run: cargo +${{ matrix.rust }} check --all-targets --no-default-features
 
   testsuite-replay:
     name: unitsml-testsuite replay

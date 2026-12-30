@@ -58,3 +58,12 @@ fn bundled_data_keeps_every_flagged_and_sole_unit_primary() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn kind_name_is_the_primary_english_name() {
+    let kelvin = QuantityKind::primary_for_unit("NISTu5").unwrap().unwrap();
+    assert_eq!(kelvin.id(), "NISTq193");
+    assert_eq!(kelvin.name(), Some("ITS-90 temperature (K)"));
+    let length = QuantityKind::primary_for_unit("NISTu1").unwrap().unwrap();
+    assert_eq!(length.name(), Some("length"));
+}

@@ -144,6 +144,17 @@ impl QuantityKind {
             .unwrap_or_default()
     }
 
+    /// The primary English name (or the first name when no English name is
+    /// present), as unitsml-ruby `QuantityKind#name`.
+    pub fn name(&self) -> Option<&'static str> {
+        let names = self.record["names"].as_array()?;
+        names
+            .iter()
+            .find(|name| name["lang"] == "en")
+            .or_else(|| names.first())
+            .and_then(|name| name["value"].as_str())
+    }
+
     pub fn equivalence_class(&self) -> Option<&'static str> {
         self.record["equivalence_class"].as_str()
     }

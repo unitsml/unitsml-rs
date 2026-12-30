@@ -10,20 +10,36 @@ include = ["src/**", "tests/**", "include/**", "README.md", "LICENSE.md"]
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[bin]]
+name = "unitsml"
+path = "src/bin/unitsml.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "cli"
+path = "tests/cli.rs"
+required-features = ["cli"]
+
 [features]
 default = ["localization"]
 # The localization module pulls unitsdb-locale, whose crate embeds its
 # conformance corpus. Builds that only need the quantity algebra and the wire
 # ABI can disable default features to leave it out of the graph.
 localization = ["dep:unitsdb-locale"]
+# The `unitsml` command line binary parses textual expressions through the
+# AsciiUnits parser. The parser enables serde_json's `preserve_order` feature,
+# so the default library build keeps it out of the graph.
+cli = ["dep:asciiunits", "dep:serde"]
 
 [dependencies]
+asciiunits = { version = "=0.1.0", git = "https://github.com/unitsml/asciiunits-rs", rev = "7a1f230516f5c08d7dd019d22044452a640cf0ff", optional = true }
 unitsdb-rs = { version = "=0.1.0", git = "https://github.com/unitsml/unitsdb-rs", rev = "9c7b211a4d8cd67609a8e348ac8229ca8983deb1" }
 unitsdb-locale = { version = "0.1.4", git = "https://github.com/unitsml/unitsdb-locale", rev = "e253f88e7f16cef677770fb2330bd58f076e73a1", optional = true }
 num-bigint = "0.4.6"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
+serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = "1.0"
 
 [profile.release]

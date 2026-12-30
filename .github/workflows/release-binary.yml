@@ -1,7 +1,8 @@
 name: Release Binaries
 
-# Builds the native C ABI library per platform. Assets are uploaded only
-# to a published GitHub release (or a release tag passed to a manual run).
+# Builds the native C ABI library and the unitsml CLI binary per platform.
+# Assets are uploaded only to a published GitHub release (or a release tag
+# passed to a manual run).
 # Pull requests that touch this workflow or the manifest run the build
 # without uploading anything.
 on:
@@ -55,6 +56,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      # Build the CLI first, then the native library last so the packaged
+      # cdylib is the default-feature build (the CLI build enables the
+      # `cli` feature and its parser dependency).
+      - name: Build the CLI binary
+        run: cargo +stable build --release --target ${{ matrix.target }} --features cli --bin unitsml
       - name: Build the native library
         run: cargo +stable build --release --target ${{ matrix.target }} --lib
       - name: Package
@@ -67,6 +73,10 @@ jobs:
             \( -name '*.so' -o -name '*.dylib' -o -name '*.dll' -o -name '*.dll.lib' \) \
             -exec cp {} "$out/" \;
           ls "$out" | grep -q . || { echo "no native library was built"; exit 1; }
+          binary="unitsml"
+          if [ "${{ runner.os }}" = Windows ]; then binary="unitsml.exe"; fi
+          cp "target/${{ matrix.target }}/release/$binary" "$out/"
+          test -f "$out/$binary" || { echo "no CLI binary was built"; exit 1; }
           cp -R include "$out/"
           for f in README* LICENSE* NOTICE*; do if [ -f "$f" ]; then cp "$f" "$out/"; fi; done
           if [ "${{ runner.os }}" = Windows ]; then

@@ -10,6 +10,7 @@ mod kind;
 pub mod localization;
 mod logarithmic;
 mod register;
+pub mod render;
 mod ucum;
 mod wire;
 
@@ -19,6 +20,10 @@ pub use kind::{combine_kinds, KindError, QuantityKind};
 
 pub use num_rational::BigRational as Rational;
 pub use register::{Register, Registration};
+pub use render::{
+    normalize_expression, render_model, split_input, RenderError, RenderExtras, RenderFormat,
+    RenderOptions,
+};
 pub use ucum::{from_ucum, to_ucum, to_ucum_model};
 pub use wire::{decode_definitions, decode_register, evaluate_json, WireError};
 

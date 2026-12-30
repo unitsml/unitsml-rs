@@ -1,4 +1,7 @@
 use crate::definition::{Definition, Definitions, DocumentUnits, ResolvedInitialUnit};
+use crate::render::{
+    decode_extras, decode_render_options, render_model, RenderError, RenderFormat,
+};
 use crate::IdentifiedQuantity;
 use crate::{
     from_ucum, rational, terms_from_asciiunits, to_ucum, to_ucum_model, Error, Quantity, Rational,
@@ -22,6 +25,7 @@ pub fn evaluate_json(input: &[u8]) -> Value {
             refusal(error.result_class(), code(&error), &error.to_string())
         }
         Err(WireError::Invalid(detail)) => refusal("error", "invalid_request", &detail),
+        Err(WireError::Render(error)) => refusal("error", error.code(), &error.to_string()),
     }
 }
 
@@ -33,6 +37,7 @@ pub(crate) fn refusal(class: &str, code: &str, detail: &str) -> Value {
 pub enum WireError {
     Algebra(Error),
     Invalid(String),
+    Render(RenderError),
 }
 
 impl std::fmt::Display for WireError {
@@ -40,6 +45,7 @@ impl std::fmt::Display for WireError {
         match self {
             Self::Algebra(error) => error.fmt(formatter),
             Self::Invalid(detail) => formatter.write_str(detail),
+            Self::Render(error) => error.fmt(formatter),
         }
     }
 }
@@ -49,6 +55,7 @@ impl std::error::Error for WireError {
         match self {
             Self::Algebra(error) => Some(error),
             Self::Invalid(_) => None,
+            Self::Render(error) => Some(error),
         }
     }
 }
@@ -57,6 +64,40 @@ impl From<Error> for WireError {
     fn from(value: Error) -> Self {
         Self::Algebra(value)
     }
+}
+
+impl From<RenderError> for WireError {
+    fn from(value: RenderError) -> Self {
+        Self::Render(value)
+    }
+}
+
+/// Decode the `render` operation: `format` plus an operand with a parsed
+/// AsciiUnits `model`, the expression `text`, optional `extras`, and optional
+/// `options`.
+fn evaluate_render(request: &Value) -> Result<Value, WireError> {
+    let format = text(&request["format"], "format")?;
+    let format = RenderFormat::from_name(format).ok_or_else(|| invalid("format"))?;
+    let operand = request.get("left").ok_or_else(|| invalid("left"))?;
+    fields(
+        operand,
+        &["model", "text", "extras", "options"],
+        "operand fields",
+    )?;
+    let model = operand
+        .get("model")
+        .ok_or_else(|| invalid("operand.model"))?;
+    if !model.is_object() {
+        return Err(invalid("operand.model"));
+    }
+    let expression = match operand.get("text") {
+        None | Some(Value::Null) => "",
+        Some(value) => text(value, "operand.text")?,
+    };
+    let extras = decode_extras(operand.get("extras")).map_err(WireError::Invalid)?;
+    let options = decode_render_options(operand.get("options")).map_err(WireError::Invalid)?;
+    let rendered = render_model(model, expression, &extras, &options, format)?;
+    Ok(Value::String(rendered))
 }
 
 fn invalid(field: &str) -> WireError {
@@ -163,7 +204,8 @@ fn evaluate_definition(request: &Value) -> Result<Value, WireError> {
     let model = definition.model();
     // Keys are inserted in sorted order: the reply bytes are identical
     // whether serde_json's map is a BTreeMap (default) or an IndexMap
-    // (`preserve_order`, enabled when the optional CLI parser joins a build).
+    // (`preserve_order`, enabled when the optional CLI parser or the MathML
+    // mml stack joins a build).
     let mut output = json!({
         "exact": definition.exact(),
         "id": &model.id,
@@ -243,12 +285,16 @@ fn evaluate(request: &Value) -> Result<Value, WireError> {
             "xml",
             "direction",
             "input",
+            "format",
         ],
         "request fields",
     )?;
     let op = text(&request["op"], "op")?;
     let mut db = decode_register(request.get("register"))?;
     db.set_definitions(decode_definitions(request.get("definitions"))?);
+    if op == "render" {
+        return evaluate_render(request);
+    }
     if op == "definition" {
         return evaluate_definition(request);
     }

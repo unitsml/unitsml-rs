@@ -7,7 +7,7 @@
 //! Textual unit expressions go through the AsciiUnits Rust parser, then the
 //! JSON wire entry point, which is the path unitsml-python takes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use asciiunits::Parser;
@@ -616,4 +616,246 @@ fn ucum_corpus_matches_ruby() {
     }
     assert_eq!(kinds, 32);
     assert_eq!(round_trips, 9);
+}
+
+/// Decode the entity forms the render corpus uses (mirrors the TypeScript
+/// replay-oracle's NAMED_ENTITIES).
+fn decode_entities(xml: &str) -> String {
+    let named = |name: &str| -> Option<char> {
+        Some(match name {
+            "micro" => 'µ',
+            "Omega" => 'Ω',
+            "deg" => '°',
+            "prime" => '′',
+            "minus" => '−',
+            "sdot" => '⋅',
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            "nbsp" => ' ',
+            _ => return None,
+        })
+    };
+    let decode_numeric = |input: &str, hex: bool| -> String {
+        let chars: Vec<char> = input.chars().collect();
+        let mut out = String::with_capacity(input.len());
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] == '&' && i + 2 < chars.len() && chars[i + 1] == '#' {
+                let mut j = i + 2;
+                if hex && j < chars.len() && chars[j] == 'x' {
+                    j += 1;
+                    let start = j;
+                    while j < chars.len() && chars[j].is_ascii_hexdigit() {
+                        j += 1;
+                    }
+                    if j > start && j < chars.len() && chars[j] == ';' {
+                        let digits: String = chars[start..j].iter().collect();
+                        if let Some(ch) = u32::from_str_radix(&digits, 16)
+                            .ok()
+                            .and_then(char::from_u32)
+                        {
+                            out.push(ch);
+                            i = j + 1;
+                            continue;
+                        }
+                    }
+                } else if !hex && j < chars.len() && chars[j].is_ascii_digit() {
+                    let start = j;
+                    while j < chars.len() && chars[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    if j < chars.len() && chars[j] == ';' {
+                        let digits: String = chars[start..j].iter().collect();
+                        if let Some(ch) = digits.parse::<u32>().ok().and_then(char::from_u32) {
+                            out.push(ch);
+                            i = j + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            out.push(chars[i]);
+            i += 1;
+        }
+        out
+    };
+    let hex = decode_numeric(xml, true);
+    let decimal = decode_numeric(&hex, false);
+    let chars: Vec<char> = decimal.chars().collect();
+    let mut out = String::with_capacity(decimal.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '&' && i + 1 < chars.len() && chars[i + 1].is_ascii_alphabetic() {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_alphanumeric() {
+                j += 1;
+            }
+            if j < chars.len() && chars[j] == ';' {
+                let name: String = chars[i + 1..j].iter().collect();
+                if let Some(ch) = named(&name) {
+                    out.push(ch);
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The corpus's semantic XML/MathML comparison: whitespace between tags
+/// collapsed, whitespace runs collapsed, attribute quoting unified, entities
+/// decoded.
+fn normalize_xml(xml: &str) -> String {
+    let chars: Vec<char> = xml.chars().collect();
+    let mut collapsed = String::with_capacity(xml.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '>' {
+            collapsed.push('>');
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j > i + 1 && j < chars.len() && chars[j] == '<' {
+                i = j;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        collapsed.push(chars[i]);
+        i += 1;
+    }
+    let mut spaced = String::with_capacity(collapsed.len());
+    let mut in_space = false;
+    for ch in collapsed.chars() {
+        if ch.is_whitespace() {
+            if !in_space {
+                spaced.push(' ');
+                in_space = true;
+            }
+        } else {
+            spaced.push(ch);
+            in_space = false;
+        }
+    }
+    let quoted = spaced.replace('"', "'");
+    decode_entities(&quoted).trim().to_owned()
+}
+
+fn render_request(
+    format: &str,
+    model: &Value,
+    text: &str,
+    extras: &unitsml_rs::RenderExtras,
+) -> Value {
+    let mut extras_object = serde_json::Map::new();
+    let mut push = |key: &str, value: &Option<String>| {
+        if let Some(value) = value {
+            extras_object.insert(key.to_owned(), json!(value));
+        }
+    };
+    push("name", &extras.name);
+    push("symbol", &extras.symbol);
+    push("multiplier", &extras.multiplier);
+    push("value", &extras.value);
+    push("quantity", &extras.quantity);
+    let mut operand = json!({"model": model, "text": text});
+    if !extras_object.is_empty() {
+        operand["extras"] = Value::Object(extras_object);
+    }
+    json!({"op": "render", "format": format, "left": operand})
+}
+
+#[test]
+fn render_corpus_matches_ruby() {
+    let Some(data) = corpus_generation("corpora/renders", "expected-renders.json") else {
+        return;
+    };
+    let replay = Replay::new();
+    let cases = data["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 93);
+    let formats = [
+        "norm_text",
+        "asciimath",
+        "latex",
+        "html",
+        "unicode",
+        "xml",
+        "mathml",
+    ];
+    let mut passed: BTreeMap<&str, usize> = formats.iter().map(|format| (*format, 0)).collect();
+    let mut rendered_rows = 0;
+    let mut skipped = 0;
+    for row in cases {
+        let input = row["input"].as_str().unwrap();
+        if row["kind"] == "ruby_error" {
+            skipped += 1;
+            continue;
+        }
+        rendered_rows += 1;
+        let (text, extras) = unitsml_rs::split_input(input);
+        let model = replay
+            .parser
+            .parse(&unitsml_rs::normalize_expression(&text))
+            .unwrap_or_else(|error| panic!("{input:?}: {error}"));
+        let expected = &row["renders"];
+        let mut failures = Vec::new();
+        for format in formats {
+            let want = expected[format]
+                .as_str()
+                .unwrap_or_else(|| panic!("{input:?}: missing {format}"));
+            let request = render_request(format, &model, &text, &extras);
+            let reply = replay.wire(request.clone());
+            let got = match reply["class"].as_str() {
+                Some("value") => reply["value"].as_str().unwrap_or("").to_owned(),
+                _ => {
+                    failures.push(format!("{format}: refused {reply}"));
+                    continue;
+                }
+            };
+            let matches = if format == "xml" || format == "mathml" {
+                normalize_xml(&got) == normalize_xml(want)
+            } else {
+                got == want
+            };
+            if matches {
+                *passed.get_mut(format).unwrap() += 1;
+            } else {
+                failures.push(format!("{format}: got {got:?}, want {want:?}"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{input:?} mismatches:\n  {}",
+            failures.join("\n  ")
+        );
+    }
+    assert_eq!(skipped, 2);
+    assert_eq!(rendered_rows, 91);
+    for format in formats {
+        assert_eq!(
+            passed[format], 91,
+            "{format}: {}/91 render rows pass",
+            passed[format]
+        );
+    }
+    println!(
+        "render corpus: {rendered_rows}/91 rows pass ({skipped} ruby_error rows skipped); \
+         per format: norm_text {}/91, asciimath {}/91, latex {}/91, html {}/91, \
+         unicode {}/91, xml {}/91, mathml {}/91",
+        passed["norm_text"],
+        passed["asciimath"],
+        passed["latex"],
+        passed["html"],
+        passed["unicode"],
+        passed["xml"],
+        passed["mathml"]
+    );
 }

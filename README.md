@@ -100,6 +100,45 @@ with `Error::Ucum`. `from_ucum` reads a UCUM code back into terms through the
 same codes, refusing empty codes, broken atoms, and unknown atoms with
 `Error::Ucum`.
 
+## Renderers
+
+`render_model(model, text, extras, options, format)` renders a parsed
+AsciiUnits structural model in one of seven formats:
+
+- `RenderFormat::NormText` (`norm_text`) — the normalized expression text.
+- `RenderFormat::Xml` (`xml`) — the UnitsML XML document (the `Unit` element
+  with its `UnitSystem`, `UnitName`, `UnitSymbol` HTML and MathML symbols and
+  `RootUnits`, followed by any `Prefix`, `Dimension`, and `Quantity`
+  elements).
+- `RenderFormat::Latex` (`latex`), `RenderFormat::AsciiMath` (`asciimath`),
+  `RenderFormat::Html` (`html`), and `RenderFormat::Unicode` (`unicode`) — the
+  formula symbol formats.
+- `RenderFormat::Mathml` (`mathml`) — the MathML document. The semantic node
+  tree is built like unitsml-ruby's `Formula#to_mathml` and serialized through
+  the plurimath `mml-rs` v4 model stack; no MathML text is assembled by hand.
+
+The renderers port the unitsml-ts implementation, itself a port of
+unitsml-ruby. `split_input(input)` strips a leading `unitsml(` and trailing
+`)` and splits trailing comma-separated `key: value` extras (`name`, `symbol`,
+`multiplier`, `value`, `quantity`) as the unitsml-ruby parser does;
+`normalize_expression` maps U+2212 MINUS SIGN to `-` for the AsciiUnits
+parser. `RenderExtras` carries the parsed extras: `name` sets the XML
+`UnitName`, `quantity` selects a `Quantity` record, `multiplier` replaces the
+product glyph, `value` prefixes the numerical value beside the unit per the
+SI spacing law (a space, except the plane-angle units whose symbols attach
+directly), and `symbol` is accepted but unused. `RenderOptions` carries caller
+overrides: `multiplier`, `explicit_parenthesis` (default true), and `value`.
+
+UnitsDB lookups reuse the pinned `unitsdb-rs` records: unit and prefix
+symbols, English names, NIST identifiers, `si_derived_bases` decomposition,
+dimension references and primary quantity references, dimension component
+order, and dimension vectors. Rendering failures return `RenderError`:
+`InvalidModel` (malformed structural model), `Data` (missing or ambiguous
+UnitsDB data), or `Mathml` (mml-rs serialization refusal). The MathML stack
+enables serde_json's `preserve_order` and `arbitrary_precision` features; wire
+response fields are written in sorted-key order so the byte-exact ABI is
+unchanged.
+
 Local package installation requires the separately packaged `unitsdb-rs 0.1.0`
 artifact. Neither crate needs a runtime network lookup.
 
@@ -181,7 +220,7 @@ returned buffer with `unitsml_free_json_v1`. Rust callers can also use
 
 Operations are `identify`, `resolve`, `convert`, `add`, `subtract`, `multiply`, `divide`,
 `compare`, `ratio`, `scale`, `divide_by`, `to_ucum`, `from_ucum`, `canonical`,
-`definition`, and `resolve_initial_unit`. An operand has a string `value`,
+`definition`, `resolve_initial_unit`, and `render`. An operand has a string `value`,
 optional boolean `difference`, and either `model` or `terms`. A term has a
 string `unit` and optional string `prefix` and `power`. Omitting both unit forms
 makes a scalar. `convert` needs only the target unit on the right, and accepts
@@ -203,8 +242,14 @@ decimals (`initial_addend`, `multiplicand`, `divisor`, `final_addend`). Adding
 evaluated `value`. `resolve_initial_unit` takes `xml` and optional
 `document_units` and returns `source: "document"` with the caller's
 `document_unit` value, or `source: "register"` with the record `id`,
-`identifiers`, and first `symbol`. Numeric fields and register dimension
-exponents are exact strings.
+`identifiers`, and first `symbol`. `render` takes a string `format`
+(`norm_text`, `xml`, `latex`, `asciimath`, `html`, `unicode`, or `mathml`) and
+a `left` operand with the parsed structural `model`, optional string `text`
+(the post-extras expression text), optional `extras` (string fields `name`,
+`symbol`, `multiplier`, `value`, `quantity`), and optional `options`
+(`multiplier` and `value` strings, boolean `explicit_parenthesis`); it returns
+the rendered string. Numeric fields and register dimension exponents are exact
+strings.
 
 Replies carry `abi_version` and `class`. An `identify` value contains exact `magnitude` and resolved `terms`. A conversion-ready quantity value contains `magnitude`,
 `canonical_magnitude`, `dimension_id`, `dimensions`, `scale`, and resolved
@@ -214,10 +259,13 @@ Replies carry `abi_version` and `class`. An `identify` value contains exact `mag
 `detail`. Beyond the base conversion and register codes, `convert` refusals use
 `unknown_equivalence`, `unclassifiable_dimension`, `equivalence_mismatch`,
 `equivalence_difference`, `conversion_error`, and `inexact_power`; UCUM
-refusals use `ucum_error`. Conversion-definition refusals — non-executable
-`SpecialConversionFrom`/`WSDLConversionFrom`, an affine definition at a power,
-a definition disagreeing with canonical data, and an unresolvable
-`initialUnit` — use `conversion_error` with the reference diagnostic text.
+refusals use `ucum_error`. `render` refusals use `invalid_request` for an
+unknown format or malformed model and `render_error` for missing render data
+or a MathML serialization refusal. Conversion-definition refusals —
+non-executable `SpecialConversionFrom`/`WSDLConversionFrom`, an affine
+definition at a power, a definition disagreeing with canonical data, and an
+unresolvable `initialUnit` — use `conversion_error` with the reference
+diagnostic text.
 
 The same caller register decoder is available to Rust callers through
 `decode_register(Option<&serde_json::Value>) -> Result<Register, WireError>`.
@@ -233,12 +281,17 @@ entries) the same way; attach the result with `Register::set_definitions`.
 
 `testsuite-replay/` is a separate, unpublished package. It replays the
 unitsml-testsuite F40 quantity rows, the newest conversion corpus generation
-(`corpora/conversions/v2/...` when present, falling back to the root file), and
-the UCUM corpus at the commit unitsml-ruby pins. Unit text goes through the
-AsciiUnits Rust parser, which is a dependency of that package only. Every
-conversion corpus row replays, including caller conversion definitions,
-definition evaluation, `initialUnit` resolution, and their refusals. CI checks
-out the pinned testsuite and runs:
+(`corpora/conversions/v2/...` when present, falling back to the root file),
+the UCUM corpus, and the newest render corpus generation
+(`corpora/renders/v9/expected-renders.json` when present) at the commit
+unitsml-ruby pins. Unit text goes through the AsciiUnits Rust parser, which is
+a dependency of that package only. Every conversion corpus row replays,
+including caller conversion definitions, definition evaluation, `initialUnit`
+resolution, and their refusals. The render replay skips the two frozen
+`ruby_error` rows and compares XML and MathML semantically (entities decoded,
+whitespace between tags collapsed, attribute quoting unified) and the other
+formats exactly, reporting per-format pass counts. CI checks out the pinned
+testsuite and runs:
 
 ```sh
 UNITSML_TESTSUITE_DIR=path/to/unitsml-testsuite \

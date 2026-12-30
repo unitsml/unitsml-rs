@@ -1,4 +1,5 @@
 use crate::definition::{Definition, Definitions, DocumentUnits, ResolvedInitialUnit};
+#[cfg(feature = "render")]
 use crate::render::{
     decode_extras, decode_render_options, render_model, RenderError, RenderFormat,
 };
@@ -25,6 +26,7 @@ pub fn evaluate_json(input: &[u8]) -> Value {
             refusal(error.result_class(), code(&error), &error.to_string())
         }
         Err(WireError::Invalid(detail)) => refusal("error", "invalid_request", &detail),
+        #[cfg(feature = "render")]
         Err(WireError::Render(error)) => refusal("error", error.code(), &error.to_string()),
     }
 }
@@ -37,6 +39,7 @@ pub(crate) fn refusal(class: &str, code: &str, detail: &str) -> Value {
 pub enum WireError {
     Algebra(Error),
     Invalid(String),
+    #[cfg(feature = "render")]
     Render(RenderError),
 }
 
@@ -45,6 +48,7 @@ impl std::fmt::Display for WireError {
         match self {
             Self::Algebra(error) => error.fmt(formatter),
             Self::Invalid(detail) => formatter.write_str(detail),
+            #[cfg(feature = "render")]
             Self::Render(error) => error.fmt(formatter),
         }
     }
@@ -55,6 +59,7 @@ impl std::error::Error for WireError {
         match self {
             Self::Algebra(error) => Some(error),
             Self::Invalid(_) => None,
+            #[cfg(feature = "render")]
             Self::Render(error) => Some(error),
         }
     }
@@ -66,12 +71,14 @@ impl From<Error> for WireError {
     }
 }
 
+#[cfg(feature = "render")]
 impl From<RenderError> for WireError {
     fn from(value: RenderError) -> Self {
         Self::Render(value)
     }
 }
 
+#[cfg(feature = "render")]
 /// Decode the `render` operation: `format` plus an operand with a parsed
 /// AsciiUnits `model`, the expression `text`, optional `extras`, and optional
 /// `options`.
@@ -292,6 +299,7 @@ fn evaluate(request: &Value) -> Result<Value, WireError> {
     let op = text(&request["op"], "op")?;
     let mut db = decode_register(request.get("register"))?;
     db.set_definitions(decode_definitions(request.get("definitions"))?);
+    #[cfg(feature = "render")]
     if op == "render" {
         return evaluate_render(request);
     }

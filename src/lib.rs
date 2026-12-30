@@ -10,6 +10,7 @@ mod kind;
 pub mod localization;
 mod logarithmic;
 mod register;
+#[cfg(feature = "render")]
 pub mod render;
 mod ucum;
 mod wire;
@@ -20,6 +21,7 @@ pub use kind::{combine_kinds, KindError, QuantityKind};
 
 pub use num_rational::BigRational as Rational;
 pub use register::{Register, Registration};
+#[cfg(feature = "render")]
 pub use render::{
     normalize_expression, render_model, split_input, RenderError, RenderExtras, RenderFormat,
     RenderOptions,

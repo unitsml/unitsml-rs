@@ -1,3 +1,5 @@
+#![cfg(feature = "render")]
+
 use serde_json::{json, Value};
 use unitsml_rs::{
     evaluate_json, normalize_expression, render_model, split_input, RenderExtras, RenderFormat,

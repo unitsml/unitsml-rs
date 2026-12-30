@@ -149,6 +149,12 @@ quantity algebra and the JSON ABI can disable default features
 (`unitsml-rs = { ..., default-features = false }`) to leave `unitsdb-locale`
 out of the dependency graph.
 
+The renderers (Cargo feature `render`, enabled by default) pull the plurimath
+`mml-rs` v4 stack for MathML. `mml-rs 0.1.1` does not compile for
+`wasm32-unknown-unknown`, so the wasm target builds
+`--no-default-features --features localization` (the quantity algebra, the
+JSON ABI and the localization module without the renderers).
+
 The optional `cli` feature (off by default) builds the `unitsml` command line
 binary. It adds the AsciiUnits Rust parser, whose dependency enables
 `serde_json`'s `preserve_order` feature, and serde's derive macros to that

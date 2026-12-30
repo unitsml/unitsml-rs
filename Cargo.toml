@@ -21,11 +21,15 @@ path = "tests/cli.rs"
 required-features = ["cli"]
 
 [features]
-default = ["localization"]
+default = ["localization", "render"]
 # The localization module pulls unitsdb-locale, whose crate embeds its
 # conformance corpus. Builds that only need the quantity algebra and the wire
 # ABI can disable default features to leave it out of the graph.
 localization = ["dep:unitsdb-locale"]
+# The renderers pull the plurimath mml-rs v4 stack for MathML. mml-rs 0.1.1
+# does not compile for wasm32-unknown-unknown, so that target builds with
+# --no-default-features --features localization.
+render = ["dep:mml-rs"]
 # The `unitsml` command line binary parses textual expressions through the
 # AsciiUnits parser. The parser enables serde_json's `preserve_order` feature,
 # so the default library build keeps it out of the graph.
@@ -39,7 +43,7 @@ num-bigint = "0.4.6"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
-mml-rs = { version = "=0.1.1", default-features = false, features = ["v4"] }
+mml-rs = { version = "=0.1.1", default-features = false, features = ["v4"], optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = "1.0"
 

@@ -31,5 +31,5 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
-      - name: Build the library for wasm32 (default features)
-        run: cargo +stable build --release --target wasm32-unknown-unknown --lib
+      - name: Build the library for wasm32 (localization feature; renderers need mml-rs, which does not build on wasm32)
+        run: cargo +stable build --release --target wasm32-unknown-unknown --lib --no-default-features --features localization

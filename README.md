@@ -110,6 +110,64 @@ quantity algebra and the JSON ABI can disable default features
 (`unitsml-rs = { ..., default-features = false }`) to leave `unitsdb-locale`
 out of the dependency graph.
 
+The optional `cli` feature (off by default) builds the `unitsml` command line
+binary. It adds the AsciiUnits Rust parser, whose dependency enables
+`serde_json`'s `preserve_order` feature, and serde's derive macros to that
+build only; the default library build keeps its dependency graph unchanged.
+
+## Command line
+
+The `cli` feature builds the `unitsml` binary, mirroring the unitsml-ruby and
+unitsml-ts CLIs. The release binaries workflow attaches it beside the native
+library for every supported target.
+
+```sh
+cargo build --release --features cli --bin unitsml
+unitsml parse m/s
+unitsml parse unitsml(degK) --json
+unitsml parse m/s --format ucum
+unitsml convert 100 km/h --to m/s
+unitsml convert 100 km/h --to m/s --decimal
+unitsml convert 500 nm --to THz --equivalence spectral
+unitsml convert 30 dBm --to W
+unitsml lookup degK
+unitsml lookup k --prefixes
+unitsml lookup work --quantities
+unitsml lookup NISTd15 --dimensions
+```
+
+- `parse EXPRESSION [--format FORMAT] [--json]` parses an AsciiUnits
+  `unitsml(...)` expression (the wrapper and comma-separated extras are
+  stripped), evaluates it through the wire ABI, and prints the normalised
+  text, dimension and primary quantity kind. `--json` prints `expression`,
+  `norm_text`, `dimension_id`, `dimension_vector` and `quantity_kind`, plus
+  `format` and `render` when `--format` is given.
+- `convert VALUE UNIT --to TARGET [--equivalence NAME] [--definitions FILE] [--decimal] [--json]`
+  converts VALUE (an integer, decimal or rational such as `3/2`) into TARGET.
+  `--equivalence` accepts `spectral`, `mass_energy` and `temperature_energy`;
+  `--definitions` takes a UnitsML `Unit` document with `xml:id` and a
+  `Float64ConversionFrom` conversion; `--decimal` prints the float; `--json`
+  prints `value`, `decimal` and `unit`. Logarithmic level units (`dBm`, ...)
+  convert through the crate's exact level arithmetic.
+- `lookup QUERY [--quantities | --prefixes | --dimensions] [--json]` finds a
+  UnitsDB unit (symbol, identifier, then name), quantity, prefix or dimension
+  record. `--json` prints the collection, short name, names and identifiers;
+  units add symbols, quantity kind, scale, system and root. The bundled
+  UnitsDB projection carries dimension records by identifier only, so
+  `lookup --dimensions` resolves identifiers (`NISTd15`) and prints the
+  `short` and `names` fields when the data carries them.
+- `version` prints the crate version; `help [COMMAND]` prints usage.
+
+Exit status is `0` on success, `1` for a UnitsML error (dimension mismatch,
+unknown unit, inexact power, ...) or a lookup miss, and `2` for a usage error.
+Exact rationals print as the wire ABI spells them (`250/9`, `150`), matching
+unitsml-ts; unitsml-ruby prints `150/1`.
+
+`--format` supports `ucum` only (through `to_ucum_model`). The unitsml-ruby
+render formats `xml`, `mathml`, `latex`, `asciimath`, `html` and `unicode`
+have no renderer in unitsml-rs and are refused with exit status 2, as is any
+other format name.
+
 ## C and JSON entry points
 
 The native library exports ABI version 1 through `include/unitsml.h`. Pass a

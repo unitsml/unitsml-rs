@@ -161,16 +161,19 @@ fn evaluate_definition(request: &Value) -> Result<Value, WireError> {
     let xml = text(&request["xml"], "xml")?;
     let definition = Definition::from_xml(xml, document_units(request.get("document_units"))?)?;
     let model = definition.model();
+    // Keys are inserted in sorted order: the reply bytes are identical
+    // whether serde_json's map is a BTreeMap (default) or an IndexMap
+    // (`preserve_order`, enabled when the optional CLI parser joins a build).
     let mut output = json!({
-        "kind": model.kind.element_name(),
-        "id": &model.id,
         "exact": definition.exact(),
+        "id": &model.id,
         "initial_unit": &model.initial_unit,
+        "kind": model.kind.element_name(),
         "lexical": {
-            "initial_addend": model.lexical_decimal("initial_addend"),
-            "multiplicand": model.lexical_decimal("multiplicand"),
             "divisor": model.lexical_decimal("divisor"),
             "final_addend": model.lexical_decimal("final_addend"),
+            "initial_addend": model.lexical_decimal("initial_addend"),
+            "multiplicand": model.lexical_decimal("multiplicand"),
         },
     });
     match (request.get("direction"), request.get("input")) {
@@ -196,8 +199,8 @@ fn resolve_initial_unit(request: &Value) -> Result<Value, WireError> {
     let definition = Definition::from_xml(xml, document_units(request.get("document_units"))?)?;
     Ok(match definition.resolve_initial_unit()? {
         ResolvedInitialUnit::Document(value) => json!({
-            "source": "document",
             "document_unit": value,
+            "source": "document",
         }),
         ResolvedInitialUnit::Register(record) => {
             let identifiers: Vec<&str> = record
@@ -215,9 +218,9 @@ fn resolve_initial_unit(request: &Value) -> Result<Value, WireError> {
                 .cloned()
                 .unwrap_or(Value::Null);
             json!({
-                "source": "register",
                 "id": identifiers.first().copied(),
                 "identifiers": identifiers,
+                "source": "register",
                 "symbol": symbol,
             })
         }
@@ -319,10 +322,10 @@ fn evaluate(request: &Value) -> Result<Value, WireError> {
         Scale::Difference => "difference",
     };
     Ok(json!({
-        "magnitude": output.magnitude().to_string(),
         "canonical_magnitude": output.canonical_magnitude().to_string(),
         "dimension_id": output.unit().dimension_id(),
         "dimensions": dimensions,
+        "magnitude": output.magnitude().to_string(),
         "scale": scale,
         "terms": terms_json(output.unit().terms()),
     }))
@@ -363,9 +366,9 @@ fn terms_json(terms: &[UnitTerm]) -> Vec<Value> {
         .iter()
         .map(|term| {
             json!({
-                "unit": term.unit,
-                "prefix": term.prefix,
                 "power": term.power.to_string(),
+                "prefix": term.prefix,
+                "unit": term.unit,
             })
         })
         .collect()

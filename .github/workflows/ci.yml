@@ -48,6 +48,9 @@ jobs:
         run: cargo +${{ matrix.rust }} fmt --all -- --check
       - name: cargo test --all-targets
         run: cargo +${{ matrix.rust }} test --all-targets
+      - name: cargo test --all-targets --features cli
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        run: cargo +${{ matrix.rust }} test --locked --all-targets --features cli
       - name: cargo build --lib
         run: cargo +${{ matrix.rust }} build --lib
       - name: cargo check --all-targets --no-default-features

@@ -1,5 +1,7 @@
 //! Exact quantity operations over structural unit operands and the UnitsDB register.
 mod asciiunits;
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod definition;
 pub mod equivalency;
 mod ffi;

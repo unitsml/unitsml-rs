@@ -186,3 +186,75 @@ out the pinned testsuite and runs:
 UNITSML_TESTSUITE_DIR=path/to/unitsml-testsuite \
   cargo test --locked --manifest-path testsuite-replay/Cargo.toml
 ```
+
+## Benchmarks
+
+`testsuite-replay/examples/benchmark.rs` is the reproducible benchmark: cold
+start, then throughput and memory over fixed 10-expression corpora — AsciiUnits
+parse, `terms_from_asciiunits`, identify and resolve; canonical, equivalence
+and logarithmic conversion; add, multiply, divide, compare and ratio;
+`to_ucum` and `from_ucum`; and conversion-definition parse, forward, inverse
+and resolve. `unitsml-rs` has no textual renderer (no UnitsML XML, MathML,
+LaTeX or AsciiMath output), so the benchmark covers the quantity-algebra
+surface instead. One round is one pass over the corpus, so the default 1000
+rounds is 10_000 operations per throughput row (8_000 on the 8-pair
+logarithmic row). Each row warms up for one round before it is timed, so the
+throughput rows describe the warm path; the cold path is measured separately
+as the median of 5 fresh processes: process start, the UnitsDB dataset load on
+the first resolve, the AsciiUnits artifact load, and artifact load plus first
+parse, with resident memory after load. Every run prints the versions and the
+hardware it measured with — compare numbers within one environment only. The
+benchmark lives in the unpublished `testsuite-replay` package because the
+AsciiUnits parser is a dev-dependency there and stays out of the published
+crate's dependency graph.
+
+```sh
+cargo run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark
+cargo run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark -- 100 3
+cargo run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark -- --quick
+```
+
+The `benchmarks` workflow runs it nightly, on dispatch, and on pull requests
+that touch the workflow or the benchmark (informational, never a gate).
+
+### Results
+
+One run on a GitHub-hosted `ubuntu-latest` runner (AMD EPYC 7763, 4 cores;
+[run 52692307805](https://github.com/unitsml/unitsml-rs/actions/runs/52692307805))
+with unitsml-rs 0.1.0, unitsdb data v2.2.10, asciiunits artifact
+`139d91337a09` and rustc 1.101.0:
+
+| Row | ops/s | µs/op | allocs/op | RSS |
+|---|---:|---:|---:|---:|
+| parse | 1051 | 951.0 | 7950 | 20.5 MB |
+| terms_from_asciiunits | 1421547 | 0.7 | 4 | 20.5 MB |
+| identify | 1185156 | 0.8 | 14 | 20.5 MB |
+| resolve | 130603 | 7.7 | 78 | 20.5 MB |
+| convert (canonical) | 376981 | 2.7 | 5 | 20.5 MB |
+| convert (equivalence) | 75542 | 13.2 | 41 | 20.5 MB |
+| convert (logarithmic) | 227818 | 4.4 | 16 | 20.5 MB |
+| add | 391567 | 2.6 | 10 | 20.5 MB |
+| multiply | 667558 | 1.5 | 9 | 20.5 MB |
+| divide | 641770 | 1.6 | 8 | 20.5 MB |
+| compare | 449451 | 2.2 | 1 | 20.5 MB |
+| ratio | 392893 | 2.5 | 9 | 20.5 MB |
+| to_ucum | 1665299 | 0.6 | 6 | 20.5 MB |
+| from_ucum | 4856 | 205.9 | 375 | 20.5 MB |
+| definition parse | 1024229 | 1.0 | 18 | 20.5 MB |
+| definition forward | 308288 | 3.2 | 12 | 20.5 MB |
+| definition inverse | 309768 | 3.2 | 12 | 20.5 MB |
+| resolve (definitions) | 87347 | 11.4 | 86 | 20.5 MB |
+
+Cold start on the same runner: 0.001 s for process start, 0.015 s for the
+UnitsDB dataset load (first resolve), 0.003 s for the AsciiUnits artifact
+load, 0.005 s for artifact load + first parse, 16.1 MB resident after the
+UnitsDB load and 20.7 MB after the parser load + first parse; peak RSS
+(VmHWM) after the run was 20.8 MB. The AsciiUnits parse and `from_ucum` (which
+builds the symbol tables on each call) dominate; the pure algebra rows are
+microsecond-scale. RSS is read after each row, so it is the process
+high-water mark under that row's churn, not a leak measurement.
+
+GitHub-hosted `ubuntu-latest` runners are not homogeneous: a local Apple M1
+Max run of the same code differed by up to about 2x on some rows (parse 688
+ops/s, `to_ucum` 824k ops/s), so read the table as one runner's order of
+magnitude, not a fixed baseline.

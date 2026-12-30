@@ -1,0 +1,41 @@
+name: benchmarks
+
+# Informational only, never a gate: runs the reproducible benchmark nightly
+# and on dispatch. The log carries the versions, hardware and numbers;
+# README.md quotes one such run.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 4 * * *"
+  pull_request:
+    paths:
+      - ".github/workflows/benchmarks.yml"
+      - "testsuite-replay/examples/benchmark.rs"
+      - "testsuite-replay/Cargo.toml"
+      - "testsuite-replay/Cargo.lock"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: target
+
+jobs:
+  benchmark:
+    name: unitsml-rs benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Benchmark
+        run: cargo +stable run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark

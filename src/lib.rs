@@ -26,6 +26,16 @@ use std::{cmp::Ordering, collections::BTreeMap, fmt};
 
 pub type Dimensions = BTreeMap<String, Rational>;
 
+/// The crate version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The UnitsDB data release tag bundled by the pinned `unitsdb-rs` dataset.
+pub fn unitsdb_data_version() -> Option<&'static str> {
+    unitsdb_rs::provenance()
+        .pointer("/data/tag")
+        .and_then(serde_json::Value::as_str)
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Scale {
     Ratio,
@@ -527,5 +537,14 @@ impl Quantity {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exposes_the_crate_version_and_bundled_unitsdb_tag() {
+        assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+        assert!(super::unitsdb_data_version().is_some_and(|tag| tag.starts_with('v')));
     }
 }

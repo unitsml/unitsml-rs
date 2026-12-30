@@ -186,3 +186,33 @@ out the pinned testsuite and runs:
 UNITSML_TESTSUITE_DIR=path/to/unitsml-testsuite \
   cargo test --locked --manifest-path testsuite-replay/Cargo.toml
 ```
+
+## Benchmarks
+
+`testsuite-replay/examples/benchmark.rs` is the reproducible benchmark: cold
+start, then throughput and memory over fixed 10-expression corpora — AsciiUnits
+parse, `terms_from_asciiunits`, identify and resolve; canonical, equivalence
+and logarithmic conversion; add, multiply, divide, compare and ratio;
+`to_ucum` and `from_ucum`; and conversion-definition parse, forward, inverse
+and resolve. `unitsml-rs` has no textual renderer (no UnitsML XML, MathML,
+LaTeX or AsciiMath output), so the benchmark covers the quantity-algebra
+surface instead. One round is one pass over the corpus, so the default 1000
+rounds is 10_000 operations per throughput row (8_000 on the 8-pair
+logarithmic row). Each row warms up for one round before it is timed, so the
+throughput rows describe the warm path; the cold path is measured separately
+as the median of 5 fresh processes: process start, the UnitsDB dataset load on
+the first resolve, the AsciiUnits artifact load, and artifact load plus first
+parse, with resident memory after load. Every run prints the versions and the
+hardware it measured with — compare numbers within one environment only. The
+benchmark lives in the unpublished `testsuite-replay` package because the
+AsciiUnits parser is a dev-dependency there and stays out of the published
+crate's dependency graph.
+
+```sh
+cargo run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark
+cargo run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark -- 100 3
+cargo run --release --locked --manifest-path testsuite-replay/Cargo.toml --example benchmark -- --quick
+```
+
+The `benchmarks` workflow runs it nightly, on dispatch, and on pull requests
+that touch the workflow or the benchmark (informational, never a gate).

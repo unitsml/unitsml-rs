@@ -33,8 +33,8 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "asciiunits"
-version = "0.1.3"
-source = "git+https://github.com/unitsml/asciiunits-rs?rev=c09fd8cb3afcfd31223200ff4bdca81c15064b26#c09fd8cb3afcfd31223200ff4bdca81c15064b26"
+version = "0.1.4"
+source = "git+https://github.com/unitsml/asciiunits-rs?rev=bda1345c0c9eb46a4220b7abac03911de13f9e73#bda1345c0c9eb46a4220b7abac03911de13f9e73"
 dependencies = [
  "parsanol",
  "serde",
@@ -546,15 +546,15 @@ dependencies = [
 
 [[package]]
 name = "unitsdb-rs"
-version = "0.1.2"
-source = "git+https://github.com/unitsml/unitsdb-rs?rev=3c67248f9e79f8b6fa3897d0250396fce078324e#3c67248f9e79f8b6fa3897d0250396fce078324e"
+version = "0.1.3"
+source = "git+https://github.com/unitsml/unitsdb-rs?rev=eddb060ad68cf6c8e9b60661b82e9add8d3ecf0b#eddb060ad68cf6c8e9b60661b82e9add8d3ecf0b"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unitsml-rs"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "asciiunits",
  "mml-rs",

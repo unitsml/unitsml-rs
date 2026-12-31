@@ -171,6 +171,8 @@ cargo build --release --features cli --bin unitsml
 unitsml parse m/s
 unitsml parse unitsml(degK) --json
 unitsml parse m/s --format ucum
+unitsml parse m/s --format latex
+unitsml parse "unitsml(m, value: 10.5)" --format unicode
 unitsml convert 100 km/h --to m/s
 unitsml convert 100 km/h --to m/s --decimal
 unitsml convert 500 nm --to THz --equivalence spectral
@@ -183,10 +185,14 @@ unitsml lookup NISTd15 --dimensions
 
 - `parse EXPRESSION [--format FORMAT] [--json]` parses an AsciiUnits
   `unitsml(...)` expression (the wrapper and comma-separated extras are
-  stripped), evaluates it through the wire ABI, and prints the normalised
-  text, dimension and primary quantity kind. `--json` prints `expression`,
-  `norm_text`, `dimension_id`, `dimension_vector` and `quantity_kind`, plus
-  `format` and `render` when `--format` is given.
+  split off), evaluates it through the wire ABI, and prints the normalised
+  text, dimension and primary quantity kind. `--format` renders the
+  expression in one format: `ucum` (through `to_ucum_model`) or one of the
+  six formula renderers `xml`, `mathml`, `latex`, `asciimath`, `html` and
+  `unicode`. Inline `key: value` extras (`name`, `symbol`, `multiplier`,
+  `value`, `quantity`) are passed to the renderers. `--json` prints
+  `expression`, `norm_text`, `dimension_id`, `dimension_vector` and
+  `quantity_kind`, plus `format` and `render` when `--format` is given.
 - `convert VALUE UNIT --to TARGET [--equivalence NAME] [--definitions FILE] [--decimal] [--json]`
   converts VALUE (an integer, decimal or rational such as `3/2`) into TARGET.
   `--equivalence` accepts `spectral`, `mass_energy` and `temperature_energy`;
@@ -208,10 +214,10 @@ unknown unit, inexact power, ...) or a lookup miss, and `2` for a usage error.
 Exact rationals print as the wire ABI spells them (`250/9`, `150`), matching
 unitsml-ts; unitsml-ruby prints `150/1`.
 
-`--format` supports `ucum` only (through `to_ucum_model`). The unitsml-ruby
-render formats `xml`, `mathml`, `latex`, `asciimath`, `html` and `unicode`
-have no renderer in unitsml-rs and are refused with exit status 2, as is any
-other format name.
+`--format` accepts `ucum` and the six unitsml-ruby render formats `xml`,
+`mathml`, `latex`, `asciimath`, `html` and `unicode`; any other name is a
+usage error (exit status 2). A renderer refusal (missing render data or a
+MathML serialization refusal) exits 1.
 
 ## C and JSON entry points
 
@@ -311,9 +317,8 @@ start, then throughput and memory over fixed 10-expression corpora — AsciiUnit
 parse, `terms_from_asciiunits`, identify and resolve; canonical, equivalence
 and logarithmic conversion; add, multiply, divide, compare and ratio;
 `to_ucum` and `from_ucum`; and conversion-definition parse, forward, inverse
-and resolve. `unitsml-rs` has no textual renderer (no UnitsML XML, MathML,
-LaTeX or AsciiMath output), so the benchmark covers the quantity-algebra
-surface instead. One round is one pass over the corpus, so the default 1000
+and resolve. The benchmark covers the quantity-algebra surface and does not
+measure the formula renderers. One round is one pass over the corpus, so the default 1000
 rounds is 10_000 operations per throughput row (8_000 on the 8-pair
 logarithmic row). Each row warms up for one round before it is timed, so the
 throughput rows describe the warm path; the cold path is measured separately

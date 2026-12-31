@@ -31,9 +31,10 @@ localization = ["dep:unitsdb-locale"]
 # --no-default-features --features localization.
 render = ["dep:mml-rs"]
 # The `unitsml` command line binary parses textual expressions through the
-# AsciiUnits parser. The parser enables serde_json's `preserve_order` feature,
-# so the default library build keeps it out of the graph.
-cli = ["dep:asciiunits", "dep:serde"]
+# AsciiUnits parser and renders formulas through the renderers. The parser
+# enables serde_json's `preserve_order` feature, so the default library build
+# keeps it out of the graph.
+cli = ["dep:asciiunits", "dep:serde", "render"]
 
 [dependencies]
 asciiunits = { version = "=0.1.0", git = "https://github.com/unitsml/asciiunits-rs", rev = "7a1f230516f5c08d7dd019d22044452a640cf0ff", optional = true }

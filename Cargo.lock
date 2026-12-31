@@ -33,8 +33,8 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "asciiunits"
-version = "0.1.0"
-source = "git+https://github.com/unitsml/asciiunits-rs?rev=7a1f230516f5c08d7dd019d22044452a640cf0ff#7a1f230516f5c08d7dd019d22044452a640cf0ff"
+version = "0.1.2"
+source = "git+https://github.com/unitsml/asciiunits-rs?rev=954fefde8f27fab98deecb2944589eaf0db57a81#954fefde8f27fab98deecb2944589eaf0db57a81"
 dependencies = [
  "parsanol",
  "serde",
@@ -314,8 +314,9 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "parsanol"
-version = "0.20.14"
-source = "git+https://github.com/parsanol/parsanol-rs?rev=8f8afd878a3e91b83e43c2005459bc9dc4927851#8f8afd878a3e91b83e43c2005459bc9dc4927851"
+version = "1.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac148f686069b8a96a12c201f3cd994130ba3b7a4bcfe12a69b19669638852f0"
 dependencies = [
  "ahash",
  "getrandom 0.3.4",
@@ -332,8 +333,9 @@ dependencies = [
 
 [[package]]
 name = "parsanol-derive"
-version = "0.20.14"
-source = "git+https://github.com/parsanol/parsanol-rs?rev=8f8afd878a3e91b83e43c2005459bc9dc4927851#8f8afd878a3e91b83e43c2005459bc9dc4927851"
+version = "1.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ff31943034449ba0061b2abd48d13289173c0e1035f720fc991306345313bcf"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -536,23 +538,23 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unitsdb-locale"
-version = "0.1.4"
-source = "git+https://github.com/unitsml/unitsdb-locale?rev=e253f88e7f16cef677770fb2330bd58f076e73a1#e253f88e7f16cef677770fb2330bd58f076e73a1"
+version = "0.1.6"
+source = "git+https://github.com/unitsml/unitsdb-locale?rev=7af8b8cb98e0d5d0e2f7eb0f551a29996666c547#7af8b8cb98e0d5d0e2f7eb0f551a29996666c547"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unitsdb-rs"
-version = "0.1.0"
-source = "git+https://github.com/unitsml/unitsdb-rs?rev=9c7b211a4d8cd67609a8e348ac8229ca8983deb1#9c7b211a4d8cd67609a8e348ac8229ca8983deb1"
+version = "0.1.1"
+source = "git+https://github.com/unitsml/unitsdb-rs?rev=2618afae202df4597840f3db1085b0cf5678f6a5#2618afae202df4597840f3db1085b0cf5678f6a5"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unitsml-rs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asciiunits",
  "mml-rs",

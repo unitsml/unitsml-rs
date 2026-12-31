@@ -525,23 +525,23 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unitsdb-locale"
-version = "0.1.4"
-source = "git+https://github.com/unitsml/unitsdb-locale?rev=e253f88e7f16cef677770fb2330bd58f076e73a1#e253f88e7f16cef677770fb2330bd58f076e73a1"
+version = "0.1.6"
+source = "git+https://github.com/unitsml/unitsdb-locale?rev=7af8b8cb98e0d5d0e2f7eb0f551a29996666c547#7af8b8cb98e0d5d0e2f7eb0f551a29996666c547"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unitsdb-rs"
-version = "0.1.0"
-source = "git+https://github.com/unitsml/unitsdb-rs?rev=9c7b211a4d8cd67609a8e348ac8229ca8983deb1#9c7b211a4d8cd67609a8e348ac8229ca8983deb1"
+version = "0.1.1"
+source = "git+https://github.com/unitsml/unitsdb-rs?rev=2618afae202df4597840f3db1085b0cf5678f6a5#2618afae202df4597840f3db1085b0cf5678f6a5"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "unitsml-rs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mml-rs",
  "num-bigint",

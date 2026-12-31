@@ -1,6 +1,6 @@
 [package]
 name = "unitsml-rs"
-version = "0.1.1"
+version = "0.1.2"
 repository = "https://github.com/unitsml/unitsml-rs"
 edition = "2021"
 description = "Exact UnitsML quantity algebra over resolved unit operands"
@@ -37,8 +37,8 @@ render = ["dep:mml-rs"]
 cli = ["dep:asciiunits", "dep:serde", "render"]
 
 [dependencies]
-asciiunits = { version = "=0.1.2", git = "https://github.com/unitsml/asciiunits-rs", rev = "954fefde8f27fab98deecb2944589eaf0db57a81", optional = true }
-unitsdb-rs = { version = "=0.1.1", git = "https://github.com/unitsml/unitsdb-rs", rev = "2618afae202df4597840f3db1085b0cf5678f6a5" }
+asciiunits = { version = "=0.1.3", git = "https://github.com/unitsml/asciiunits-rs", rev = "c09fd8cb3afcfd31223200ff4bdca81c15064b26", optional = true }
+unitsdb-rs = { version = "=0.1.2", git = "https://github.com/unitsml/unitsdb-rs", rev = "3c67248f9e79f8b6fa3897d0250396fce078324e" }
 unitsdb-locale = { version = "0.1.6", git = "https://github.com/unitsml/unitsdb-locale", rev = "7af8b8cb98e0d5d0e2f7eb0f551a29996666c547", optional = true }
 num-bigint = "0.4.6"
 num-rational = "0.4.2"

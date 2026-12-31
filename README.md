@@ -139,7 +139,7 @@ enables serde_json's `preserve_order` and `arbitrary_precision` features; wire
 response fields are written in sorted-key order so the byte-exact ABI is
 unchanged.
 
-Local package installation requires the separately packaged `unitsdb-rs 0.1.0`
+Local package installation requires the separately packaged `unitsdb-rs 0.1.1`
 artifact. Neither crate needs a runtime network lookup.
 
 The `localization` module (Cargo feature `localization`, enabled by default)

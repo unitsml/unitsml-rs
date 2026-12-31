@@ -85,7 +85,10 @@ fn help_and_version() {
 
     let parse = assert_success(&["help", "parse"]);
     assert!(parse.starts_with("Usage: unitsml parse EXPRESSION [--format FORMAT] [--json]\n"));
-    assert!(parse.contains("--format renders one format: ucum"));
+    assert!(parse.contains(
+        "--format renders one format: ucum, xml, mathml, latex, asciimath, html, unicode.\n"
+    ));
+    assert!(parse.contains("Inline key: value extras (name, symbol, multiplier, value, quantity) are\npassed to the renderers.\n"));
     assert_eq!(assert_success(&["parse", "--help"]), parse);
     assert_eq!(assert_success(&["--help", "parse"]), parse);
 
@@ -195,7 +198,7 @@ fn parse_summarises_an_expression() {
 }
 
 #[test]
-fn parse_renders_ucum_and_refuses_unavailable_formats() {
+fn parse_renders_ucum_and_formula_formats() {
     assert_eq!(
         assert_success(&["parse", "m/s", "--format", "ucum"]),
         "m.s-1\n"
@@ -214,33 +217,95 @@ fn parse_renders_ucum_and_refuses_unavailable_formats() {
         )
     );
 
-    for (format, renderer) in [
-        ("xml", "xml"),
-        ("mathml", "mathml"),
-        ("latex", "latex"),
-        ("asciimath", "asciimath"),
-        ("html", "html"),
-        ("unicode", "unicode"),
-    ] {
-        let err = assert_status(&["parse", "m/s", "--format", format], 2);
-        assert!(
-            err.contains(&format!(
-                "invalid argument: --format {format} (unitsml-rs has no {renderer} renderer; supported: ucum)"
-            )),
-            "{err}"
-        );
-    }
+    assert_eq!(
+        assert_success(&["parse", "m/s", "--format", "latex"]),
+        "\\ensuremath{\\mathrm{m}}\\cdot \\ensuremath{\\mathrm{s}}^-1\n"
+    );
+    assert_eq!(
+        assert_success(&["parse", "m/s", "--format", "asciimath"]),
+        "m/s^-1\n"
+    );
+    assert_eq!(
+        assert_success(&["parse", "m/s", "--format", "unicode"]),
+        "m/s^-1\n"
+    );
+    assert_eq!(
+        assert_success(&["parse", "m/s", "--format", "html"]),
+        "m&#x22c5;s<sup>&#x2212;1</sup>\n"
+    );
+    let mathml = assert_success(&["parse", "m/s", "--format", "mathml"]);
+    assert!(mathml
+        .starts_with("<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\">\n"));
+    assert!(mathml.contains("<msup>"));
+    let xml = assert_success(&["parse", "unitsml(degK)", "--format", "xml"]);
+    assert!(xml.starts_with("<Unit xmlns=\"https://schema.unitsml.org/unitsml/1.0\""));
+    assert!(
+        xml.contains("<UnitName xml:lang=\"en\">kelvin</UnitName>"),
+        "{xml}"
+    );
+
+    let payload = parsed_json(&["parse", "unitsml(km/h)", "--format", "latex", "--json"]);
+    assert_eq!(payload["format"], json!("latex"));
+    assert_eq!(
+        payload["render"],
+        json!("k\\ensuremath{\\mathrm{m}}\\cdot \\ensuremath{\\mathrm{h}}^-1")
+    );
+
     let err = assert_status(&["parse", "m/s", "--format", "pdf"], 2);
     assert!(
-        err.contains("invalid argument: --format pdf (supported: ucum)"),
+        err.contains(
+            "invalid argument: --format pdf (supported: ucum, xml, mathml, latex, asciimath, html, unicode)"
+        ),
         "{err}"
     );
     let err = assert_status(&["parse", "m/s", "--format=pdf"], 2);
     assert!(err.contains("invalid argument: --format=pdf"), "{err}");
+    let err = assert_status(&["parse", "m/s", "--format", "norm_text"], 2);
+    assert!(
+        err.contains("invalid argument: --format norm_text"),
+        "{err}"
+    );
 
     // A unit with no UCUM spelling refuses as a UnitsML error.
     let err = assert_status(&["parse", "rem", "--format", "ucum"], 1);
     assert!(err.contains("No UCUM code"), "{err}");
+}
+
+#[test]
+fn parse_passes_inline_extras_to_the_renderers() {
+    assert_eq!(
+        assert_success(&["parse", "unitsml(m, value: 10.5)", "--format", "unicode"]),
+        "10.5 m\n"
+    );
+    assert_eq!(
+        assert_success(&[
+            "parse",
+            "unitsml(m/s^2, value: 9.80665)",
+            "--format",
+            "asciimath"
+        ]),
+        "9.80665 m/s^-2\n"
+    );
+    let xml = assert_success(&[
+        "parse",
+        "unitsml(kg, name: custom kilogram)",
+        "--format",
+        "xml",
+    ]);
+    assert!(
+        xml.contains("<UnitName xml:lang=\"en\">custom kilogram</UnitName>"),
+        "{xml}"
+    );
+    let payload = parsed_json(&[
+        "parse",
+        "unitsml(m, value: 10.5)",
+        "--format",
+        "html",
+        "--json",
+    ]);
+    assert_eq!(payload["expression"], json!("m"));
+    assert_eq!(payload["format"], json!("html"));
+    assert_eq!(payload["render"], json!("10.5&#xa0;m"));
 }
 
 #[test]

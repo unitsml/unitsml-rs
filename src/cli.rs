@@ -4,7 +4,10 @@
 //!
 //! Exit status is 0 on success, 1 for a UnitsML error or a lookup miss, and
 //! 2 for a usage error.
-use crate::{evaluate_json, rational, to_ucum_model, QuantityKind};
+use crate::{
+    evaluate_json, normalize_expression, rational, render_model, split_input, to_ucum_model,
+    QuantityKind, RenderExtras, RenderFormat, RenderOptions,
+};
 use num_traits::ToPrimitive;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -15,12 +18,17 @@ use unitsdb_rs::{find, records, Collection, Lookup};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Render formats this crate implements (`to_ucum_model`).
-const FORMATS: [&str; 1] = ["ucum"];
-
-/// Formats the unitsml-ruby and unitsml-ts CLIs render. unitsml-rs carries no
-/// XML, MathML, LaTeX, AsciiMath, HTML or Unicode renderer, so these refuse.
-const REFERENCE_FORMATS: [&str; 6] = ["xml", "mathml", "latex", "asciimath", "html", "unicode"];
+/// Render formats this crate implements: the UCUM code through
+/// `to_ucum_model` and the six formula renderers.
+const FORMATS: [&str; 7] = [
+    "ucum",
+    "xml",
+    "mathml",
+    "latex",
+    "asciimath",
+    "html",
+    "unicode",
+];
 
 const EQUIVALENCES: [&str; 3] = crate::equivalency::NAMES;
 
@@ -45,9 +53,9 @@ fn parse_help() -> String {
 
 Parses a unitsml(EXPRESSION) string. Without --format it prints the
 normalised text, the dimension and the primary quantity kind.
---format renders one format: {} (unitsml-ruby's xml, mathml, latex,
-asciimath, html and unicode renderers are not available in unitsml-rs
-and exit 2).
+--format renders one format: {}.
+Inline key: value extras (name, symbol, multiplier, value, quantity) are
+passed to the renderers.
 --json prints a JSON object (expression, norm_text, dimension_id,
 dimension_vector, quantity_kind and, with --format, format and render).
 "#,
@@ -236,12 +244,6 @@ fn validate_parse_option(
         return Ok(());
     }
     let shown = shown_argument(name, value, inline, argument);
-    if REFERENCE_FORMATS.contains(&value) {
-        return Err(CliError::usage(format!(
-            "invalid argument: {shown} (unitsml-rs has no {value} renderer; supported: {})",
-            FORMATS.join(", ")
-        )));
-    }
     Err(CliError::usage(format!(
         "invalid argument: {shown} (supported: {})",
         FORMATS.join(", ")
@@ -332,28 +334,18 @@ struct Expression {
     /// The normalised expression text: the unitsml(...) wrapper, extras and
     /// the Unicode minus sign are handled as unitsml-ruby does.
     text: String,
+    /// The post-extras expression text as split off the input, passed to the
+    /// renderers with the parsed extras.
+    render_text: String,
+    /// The inline `key: value` extras from the input.
+    extras: RenderExtras,
     /// The AsciiUnits structural model.
     model: Value,
 }
 
-fn expression_text(input: &str) -> String {
-    let stripped = match input.strip_prefix("unitsml(") {
-        Some(rest) => rest.strip_suffix(')').unwrap_or(rest),
-        None => input,
-    };
-    let normalized = stripped.replace('−', "-");
-    let has_extras = ["quantity:", "name:", "symbol:", "multiplier:", "value:"]
-        .iter()
-        .any(|key| normalized.contains(key));
-    if has_extras {
-        normalized.split(',').next().unwrap_or("").trim().to_owned()
-    } else {
-        normalized
-    }
-}
-
 fn parse_expression(parser: &asciiunits::Parser, input: &str) -> Result<Expression, CliError> {
-    let text = expression_text(input);
+    let (render_text, extras) = split_input(input);
+    let text = normalize_expression(&render_text);
     let model = parser.parse(&text).map_err(|error| {
         let detail = match error {
             asciiunits::Error::Syntax { line, column, .. } => {
@@ -363,7 +355,12 @@ fn parse_expression(parser: &asciiunits::Parser, input: &str) -> Result<Expressi
         };
         CliError::unitsml(format!("failed to parse {text:?}: {detail}"))
     })?;
-    Ok(Expression { text, model })
+    Ok(Expression {
+        text,
+        render_text,
+        extras,
+        model,
+    })
 }
 
 /// Evaluate a wire ABI request and return its value; refusals become UnitsML
@@ -441,7 +438,7 @@ fn parse_command(argv: &[String], out: &mut dyn Write) -> Result<i32, CliError> 
     let kind = primary_kind(&expression.model, &resolved)?;
     let format = options.value("--format");
     let render = match format {
-        Some(format) => Some(render_format(&expression.model, format)?),
+        Some(format) => Some(render_format(&expression, format)?),
         None => None,
     };
     if options.flag("--json") {
@@ -573,14 +570,25 @@ fn primary_kind_for_unit(unit: &str) -> Result<Option<String>, CliError> {
     }
 }
 
-fn render_format(model: &Value, format: &str) -> Result<String, CliError> {
-    match format {
-        "ucum" => to_ucum_model(model).map_err(|error| CliError::unitsml(error.to_string())),
-        other => Err(CliError::usage(format!(
-            "invalid argument: --format {other} (supported: {})",
-            FORMATS.join(", ")
-        ))),
+fn render_format(expression: &Expression, format: &str) -> Result<String, CliError> {
+    if format == "ucum" {
+        return to_ucum_model(&expression.model)
+            .map_err(|error| CliError::unitsml(error.to_string()));
     }
+    let Some(parsed) = RenderFormat::from_name(format) else {
+        return Err(CliError::usage(format!(
+            "invalid argument: --format {format} (supported: {})",
+            FORMATS.join(", ")
+        )));
+    };
+    render_model(
+        &expression.model,
+        &expression.render_text,
+        &expression.extras,
+        &RenderOptions::default(),
+        parsed,
+    )
+    .map_err(|error| CliError::unitsml(error.to_string()))
 }
 
 fn convert_command(argv: &[String], out: &mut dyn Write) -> Result<i32, CliError> {

@@ -371,9 +371,10 @@ Cold start on the same runner: 0.001 s for process start, 0.015 s for the
 UnitsDB dataset load (first resolve), 0.003 s for the AsciiUnits artifact
 load, 0.005 s for artifact load + first parse, 16.1 MB resident after the
 UnitsDB load and 20.7 MB after the parser load + first parse; peak RSS
-(VmHWM) after the run was 20.8 MB. The AsciiUnits parse and `from_ucum` (which
-builds the symbol tables on each call) dominate; the pure algebra rows are
-microsecond-scale. RSS is read after each row, so it is the process
+(VmHWM) after the run was 20.8 MB. The AsciiUnits `parse` row (which
+constructs the parser from the artifact on each operation) dominates;
+`from_ucum` builds its symbol tables once per process and the pure algebra
+rows are microsecond-scale. RSS is read after each row, so it is the process
 high-water mark under that row's churn, not a leak measurement.
 
 GitHub-hosted `ubuntu-latest` runners are not homogeneous: a local Apple M1

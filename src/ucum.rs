@@ -15,6 +15,7 @@ use num_bigint::BigInt;
 use num_traits::One;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use unitsdb_rs::{records, Collection};
 
 /// Compose the UCUM code of an expression's terms, e.g. `kg.m.s-2` for
@@ -45,7 +46,7 @@ pub fn from_ucum(code: &str) -> Result<Vec<UnitTerm>, Error> {
     if text.is_empty() {
         return Err(Error::Ucum("[unitsml] Empty UCUM code.".to_owned()));
     }
-    let symbols = SymbolTables::load();
+    let symbols = symbol_tables();
     let mut terms = Vec::new();
     let mut invert = false;
     for token in separators(text) {
@@ -327,10 +328,13 @@ fn parse_exponent(text: &str) -> Option<BigInt> {
     })
 }
 
-/// UCUM code to UnitsML symbol spellings.
+/// UCUM code to UnitsML symbol spellings, built once from the bundled
+/// UnitsDB dataset and reused by every `from_ucum` call.
 struct SymbolTables {
     units: BTreeMap<String, String>,
-    prefixes: BTreeMap<String, String>,
+    /// Prefix code → symbol, sorted longest code first so a longer prefix
+    /// wins over a shorter one.
+    prefixes: Vec<(String, String)>,
 }
 
 impl SymbolTables {
@@ -341,12 +345,20 @@ impl SymbolTables {
                 units.insert(code, symbol.to_owned());
             }
         }
-        let mut prefixes = BTreeMap::new();
+        let mut by_code = BTreeMap::new();
         for record in records(Collection::Prefixes) {
             if let (Some(code), Some(symbol)) = (ucum_code(record), first_symbol(record, "ascii")) {
-                prefixes.insert(code, symbol.to_owned());
+                by_code.insert(code, symbol.to_owned());
             }
         }
+        let mut prefixes: Vec<(String, String)> = by_code.into_iter().collect();
+        prefixes.sort_by(|left, right| {
+            right
+                .0
+                .len()
+                .cmp(&left.0.len())
+                .then_with(|| left.0.cmp(&right.0))
+        });
         Self { units, prefixes }
     }
 
@@ -356,22 +368,22 @@ impl SymbolTables {
         if let Some(unit) = self.units.get(atom) {
             return Ok((None, unit.clone()));
         }
-        let mut candidates: Vec<&String> = self
-            .prefixes
-            .keys()
-            .filter(|prefix| atom.starts_with(prefix.as_str()) && atom.len() > prefix.len())
-            .collect();
-        candidates.sort_by(|left, right| right.len().cmp(&left.len()));
-        for prefix in candidates {
-            let unit = &atom[prefix.len()..];
-            if let Some(symbol) = self.units.get(unit) {
-                return Ok((Some(self.prefixes[prefix].clone()), symbol.clone()));
+        for (prefix, symbol) in &self.prefixes {
+            if atom.len() > prefix.len() && atom.starts_with(prefix.as_str()) {
+                if let Some(unit) = self.units.get(&atom[prefix.len()..]) {
+                    return Ok((Some(symbol.clone()), unit.clone()));
+                }
             }
         }
         Err(Error::Ucum(format!(
             "[unitsml] Unknown UCUM unit {atom:?} in {code:?}."
         )))
     }
+}
+
+fn symbol_tables() -> &'static SymbolTables {
+    static SYMBOL_TABLES: OnceLock<SymbolTables> = OnceLock::new();
+    SYMBOL_TABLES.get_or_init(SymbolTables::load)
 }
 
 fn first_symbol<'a>(record: &'a Value, field: &str) -> Option<&'a str> {

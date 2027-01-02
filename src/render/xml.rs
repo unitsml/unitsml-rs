@@ -287,7 +287,7 @@ fn combine_prefixes(p1: &PrefixRef, p2: &PrefixRef) -> PrefixRef {
     };
     let target = power1 + power2;
     for name in data::prefix_symbol_names() {
-        if let Some(candidate) = data::find_prefix_by_symbol_name(&name) {
+        if let Some(candidate) = data::find_prefix_by_symbol_name(name) {
             let base = candidate.get("base").and_then(Value::as_f64);
             let power = candidate.get("power").and_then(Value::as_f64);
             if base == Some(base1) && power == Some(target) {

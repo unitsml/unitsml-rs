@@ -316,9 +316,9 @@ UNITSML_TESTSUITE_DIR=path/to/unitsml-testsuite \
 start, then throughput and memory over fixed 10-expression corpora — AsciiUnits
 parse, `terms_from_asciiunits`, identify and resolve; canonical, equivalence
 and logarithmic conversion; add, multiply, divide, compare and ratio;
-`to_ucum` and `from_ucum`; and conversion-definition parse, forward, inverse
-and resolve. The benchmark covers the quantity-algebra surface and does not
-measure the formula renderers. One round is one pass over the corpus, so the default 1000
+`to_ucum` and `from_ucum`; conversion-definition parse, forward, inverse
+and resolve; and the LaTeX, AsciiMath, HTML, Unicode, MathML and UnitsML XML
+renderers. One round is one pass over the corpus, so the default 1000
 rounds is 10_000 operations per throughput row (8_000 on the 8-pair
 logarithmic row). Each row warms up for one round before it is timed, so the
 throughput rows describe the warm path; the cold path is measured separately

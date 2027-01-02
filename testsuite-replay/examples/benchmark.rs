@@ -26,8 +26,9 @@ use asciiunits::{Parser, ARTIFACT_SHA256};
 use serde_json::Value;
 use unitsml_rs::definition::DocumentUnits;
 use unitsml_rs::{
-    from_ucum, rational, terms_from_asciiunits, to_ucum, unitsdb_data_version, Definition,
-    Definitions, Error, Quantity, Rational, Register, Unit, UnitTerm, VERSION,
+    from_ucum, rational, render_model, split_input, terms_from_asciiunits, to_ucum,
+    unitsdb_data_version, Definition, Definitions, Error, Quantity, Rational, Register,
+    RenderExtras, RenderFormat, RenderOptions, Unit, UnitTerm, VERSION,
 };
 
 const PARSE_CORPUS: [&str; 10] = [
@@ -757,6 +758,29 @@ fn run_benchmark(options: &Options) {
             black_box(ok("from_ucum", from_ucum(code)));
         }
     });
+    let render_inputs: Vec<(String, RenderExtras)> =
+        PARSE_CORPUS.iter().map(|text| split_input(text)).collect();
+    let render_formats = [
+        ("render latex", RenderFormat::Latex),
+        ("render asciimath", RenderFormat::AsciiMath),
+        ("render html", RenderFormat::Html),
+        ("render unicode", RenderFormat::Unicode),
+        ("render mathml", RenderFormat::Mathml),
+        ("render xml", RenderFormat::Xml),
+    ];
+    for (label, format) in render_formats {
+        let do_render = &render_model;
+        let render_inputs = &render_inputs;
+        let parse_models = &parse_models;
+        throughput(label, parse_models.len(), options.rounds, || {
+            for (model, (text, extras)) in parse_models.iter().zip(render_inputs) {
+                black_box(
+                    do_render(model, text, extras, &RenderOptions::default(), format)
+                        .unwrap_or_else(|error| panic!("{label}: {error}")),
+                );
+            }
+        });
+    }
     throughput(
         "definition parse",
         DEFINITIONS.len(),

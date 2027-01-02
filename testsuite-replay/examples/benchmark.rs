@@ -758,10 +758,8 @@ fn run_benchmark(options: &Options) {
             black_box(ok("from_ucum", from_ucum(code)));
         }
     });
-    let render_inputs: Vec<(String, RenderExtras)> = PARSE_CORPUS
-        .iter()
-        .map(|text| split_input(text))
-        .collect();
+    let render_inputs: Vec<(String, RenderExtras)> =
+        PARSE_CORPUS.iter().map(|text| split_input(text)).collect();
     let render_formats = [
         ("render latex", RenderFormat::Latex),
         ("render asciimath", RenderFormat::AsciiMath),

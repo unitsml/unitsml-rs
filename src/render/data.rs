@@ -6,6 +6,8 @@
 //! a record's dimension components follow the schema's field order.
 
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 use unitsdb_rs::{records, Collection};
 
 /// Fixed component order of a UnitsDB dimension record (the YAML field order,
@@ -64,78 +66,109 @@ fn array_field<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 /// `unitsdb.findUnitBySymbolId`: historic units first, then the rest, in
 /// dataset order; the symbol's last write wins.
 pub(crate) fn find_unit_by_symbol_id(id: &str) -> Option<&'static Value> {
-    let mut found = None;
-    for historic in [true, false] {
-        for unit in records(Collection::Units) {
-            let is_historic = unit.get("status").and_then(Value::as_str) == Some("historic");
-            if is_historic != historic {
-                continue;
-            }
-            for symbol in array_field(unit, "symbols") {
-                if str_field(symbol, "id") == Some(id) {
-                    found = Some(unit);
-                }
-            }
-        }
-    }
-    found
+    unit_index().by_symbol.get(id).copied()
 }
 
 /// `unitsdb.findUnitById`: first record carrying the identifier wins.
 pub(crate) fn find_unit_by_id(id: &str) -> Option<&'static Value> {
-    records(Collection::Units).iter().find(|unit| {
-        array_field(unit, "identifiers")
-            .iter()
-            .any(|identifier| str_field(identifier, "id") == Some(id))
+    unit_index().by_id.get(id).copied()
+}
+
+struct UnitIndex {
+    by_symbol: HashMap<&'static str, &'static Value>,
+    by_id: HashMap<&'static str, &'static Value>,
+}
+
+static UNIT_INDEX: OnceLock<UnitIndex> = OnceLock::new();
+
+fn unit_index() -> &'static UnitIndex {
+    UNIT_INDEX.get_or_init(|| {
+        let mut by_symbol = HashMap::new();
+        for historic in [true, false] {
+            for unit in records(Collection::Units) {
+                let is_historic = unit.get("status").and_then(Value::as_str) == Some("historic");
+                if is_historic != historic {
+                    continue;
+                }
+                for symbol in array_field(unit, "symbols") {
+                    if let Some(id) = str_field(symbol, "id") {
+                        by_symbol.insert(id, unit);
+                    }
+                }
+            }
+        }
+        let mut by_id = HashMap::new();
+        for unit in records(Collection::Units) {
+            for identifier in array_field(unit, "identifiers") {
+                if let Some(id) = str_field(identifier, "id") {
+                    by_id.entry(id).or_insert(unit);
+                }
+            }
+        }
+        UnitIndex { by_symbol, by_id }
     })
 }
 
 /// `unitsdb.findPrefixBySymbolName`: later records win on the ASCII symbol.
 pub(crate) fn find_prefix_by_symbol_name(ascii: &str) -> Option<&'static Value> {
-    let mut found = None;
-    for prefix in records(Collection::Prefixes) {
-        for symbol in array_field(prefix, "symbols") {
-            if let Some(name) = str_field(symbol, "ascii") {
-                if !name.is_empty() && name == ascii {
-                    found = Some(prefix);
-                }
-            }
-        }
-    }
-    found
+    prefix_index().by_symbol.get(ascii).copied()
 }
 
 /// `unitsdb.findPrefixById`: first record carrying the identifier wins.
 pub(crate) fn find_prefix_by_id(id: &str) -> Option<&'static Value> {
-    records(Collection::Prefixes).iter().find(|prefix| {
-        array_field(prefix, "identifiers")
-            .iter()
-            .any(|identifier| str_field(identifier, "id") == Some(id))
+    prefix_index().by_id.get(id).copied()
+}
+
+struct PrefixIndex {
+    by_symbol: HashMap<&'static str, &'static Value>,
+    by_id: HashMap<&'static str, &'static Value>,
+    symbol_names: Vec<String>,
+}
+
+static PREFIX_INDEX: OnceLock<PrefixIndex> = OnceLock::new();
+
+fn prefix_index() -> &'static PrefixIndex {
+    PREFIX_INDEX.get_or_init(|| {
+        let mut by_symbol = HashMap::new();
+        let mut names: Vec<String> = Vec::new();
+        for prefix in records(Collection::Prefixes) {
+            for symbol in array_field(prefix, "symbols") {
+                if let Some(name) = str_field(symbol, "ascii") {
+                    if !name.is_empty() {
+                        by_symbol.insert(name, prefix);
+                        if !names.iter().any(|seen| seen == name) {
+                            names.push(name.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        names.sort_by_key(String::len);
+        let mut by_id = HashMap::new();
+        for prefix in records(Collection::Prefixes) {
+            for identifier in array_field(prefix, "identifiers") {
+                if let Some(id) = str_field(identifier, "id") {
+                    by_id.entry(id).or_insert(prefix);
+                }
+            }
+        }
+        PrefixIndex {
+            by_symbol,
+            by_id,
+            symbol_names: names,
+        }
     })
 }
 
 /// `unitsdb.prefixSymbolNames`: distinct ASCII prefix symbols in insertion
 /// order, sorted stably by length (shortest first).
-pub(crate) fn prefix_symbol_names() -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for prefix in records(Collection::Prefixes) {
-        for symbol in array_field(prefix, "symbols") {
-            if let Some(name) = str_field(symbol, "ascii") {
-                if !name.is_empty() && !names.iter().any(|seen| seen == name) {
-                    names.push(name.to_owned());
-                }
-            }
-        }
-    }
-    names.sort_by_key(String::len);
-    names
+pub(crate) fn prefix_symbol_names() -> &'static [String] {
+    &prefix_index().symbol_names
 }
 
 /// `unitsdb.findDimensionById`.
 pub(crate) fn find_dimension_by_id(id: &str) -> Option<&'static Value> {
-    records(Collection::Dimensions)
-        .iter()
-        .find(|dimension| str_field(dimension, "id") == Some(id))
+    dimension_index().by_id.get(id).copied()
 }
 
 /// The exponent vector string a dimension record answers to.
@@ -158,25 +191,77 @@ fn dimension_vector_power(component: Option<&Value>) -> String {
 /// `unitsdb.findDimensionByVector`: the first dimension whose exponent vector
 /// matches.
 pub(crate) fn find_dimension_by_vector(vector: &str) -> Option<&'static Value> {
-    records(Collection::Dimensions)
-        .iter()
-        .find(|dimension| dimension_vector(dimension) == vector)
+    dimension_index().by_vector.get(vector).copied()
 }
+
+struct DimensionIndex {
+    by_id: HashMap<&'static str, &'static Value>,
+    by_vector: HashMap<String, &'static Value>,
+    by_symbol: HashMap<&'static str, &'static Value>,
+}
+
+static DIMENSION_INDEX: OnceLock<DimensionIndex> = OnceLock::new();
+
+fn dimension_index() -> &'static DimensionIndex {
+    DIMENSION_INDEX.get_or_init(|| {
+        let mut by_id = HashMap::new();
+        let mut by_vector = HashMap::new();
+        let mut by_symbol = HashMap::new();
+        for dimension in records(Collection::Dimensions) {
+            if let Some(id) = str_field(dimension, "id") {
+                by_id.entry(id).or_insert(dimension);
+            }
+            by_vector
+                .entry(dimension_vector(dimension))
+                .or_insert(dimension);
+            for (_, component) in dimension_components(dimension) {
+                for symbol in array_field(component, "symbols") {
+                    if let Some(id) = str_field(symbol, "id") {
+                        by_symbol.entry(id).or_insert(dimension);
+                    }
+                }
+            }
+        }
+        DimensionIndex {
+            by_id,
+            by_vector,
+            by_symbol,
+        }
+    })
+}
+
+struct QuantityIndex {
+    by_record_id: HashMap<&'static str, &'static Value>,
+    by_identifier: HashMap<&'static str, &'static Value>,
+}
+
+static QUANTITY_INDEX: OnceLock<QuantityIndex> = OnceLock::new();
 
 /// `unitsdb.findQuantityById`: by record id, then by identifier, first wins.
 pub(crate) fn find_quantity_by_id(id: &str) -> Option<&'static Value> {
-    let quantities = records(Collection::Quantities);
-    if let Some(quantity) = quantities
-        .iter()
-        .find(|quantity| str_field(quantity, "id") == Some(id))
-    {
-        return Some(quantity);
-    }
-    quantities.iter().find(|quantity| {
-        array_field(quantity, "identifiers")
-            .iter()
-            .any(|identifier| str_field(identifier, "id") == Some(id))
-    })
+    let index = QUANTITY_INDEX.get_or_init(|| {
+        let mut by_record_id = HashMap::new();
+        let mut by_identifier = HashMap::new();
+        for quantity in records(Collection::Quantities) {
+            if let Some(record_id) = str_field(quantity, "id") {
+                by_record_id.entry(record_id).or_insert(quantity);
+            }
+            for identifier in array_field(quantity, "identifiers") {
+                if let Some(identifier_id) = str_field(identifier, "id") {
+                    by_identifier.entry(identifier_id).or_insert(quantity);
+                }
+            }
+        }
+        QuantityIndex {
+            by_record_id,
+            by_identifier,
+        }
+    });
+    index
+        .by_record_id
+        .get(id)
+        .or_else(|| index.by_identifier.get(id))
+        .copied()
 }
 
 /// Components of a dimension record in schema field order, with their values.
@@ -194,15 +279,7 @@ pub(crate) fn dimension_components(dimension: &Value) -> Vec<(&'static str, &Val
 
 /// The dimension record owning a dimension symbol id (`dim_L`, ...).
 pub(crate) fn dimension_for_symbol(symbol_id: &str) -> Option<&'static Value> {
-    records(Collection::Dimensions).iter().find(|dimension| {
-        dimension_components(dimension)
-            .iter()
-            .any(|(_, component)| {
-                array_field(component, "symbols")
-                    .iter()
-                    .any(|symbol| str_field(symbol, "id") == Some(symbol_id))
-            })
-    })
+    dimension_index().by_symbol.get(symbol_id).copied()
 }
 
 pub(crate) fn unit_nist_id(unit: &Value) -> Option<&str> {

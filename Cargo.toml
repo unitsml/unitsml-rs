@@ -1,6 +1,6 @@
 [package]
 name = "unitsml-rs"
-version = "0.1.6"
+version = "0.1.7"
 repository = "https://github.com/unitsml/unitsml-rs"
 edition = "2021"
 description = "Exact UnitsML quantity algebra over resolved unit operands"
